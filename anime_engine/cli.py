@@ -7,48 +7,15 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 from . import __version__
 from .core import Scene, MouthCues, read_json, fail, integer
 from .paint import paint
 from .ora import import_ora
+from .rendering import probe, render, profile
 from PIL import Image
 
 def run(args,timeout=120):
     subprocess.run(args,check=True,timeout=timeout,stdin=subprocess.DEVNULL)
-def probe(path):
-    result=subprocess.run(["ffprobe","-v","error","-show_streams","-show_format","-of","json",str(path)],check=True,capture_output=True,text=True,timeout=30)
-    return json.loads(result.stdout)
-def render(scene,path):
-    path=Path(path).resolve()
-    if path.suffix.lower()!=".mp4":fail("render output must be MP4")
-    if scene.width%2 or scene.height%2:fail("H.264 output needs even width and height")
-    path.parent.mkdir(parents=True,exist_ok=True)
-    if path.exists():fail("output already exists; choose another filename")
-    start=time.monotonic()
-    with tempfile.TemporaryDirectory(dir=path.parent,prefix=".anime-render-") as folder:
-        tmp=Path(folder)/"out.mp4"
-        args=["ffmpeg","-v","error","-nostdin","-f","rawvideo","-pix_fmt","rgb24","-s",f"{scene.width}x{scene.height}","-r",str(scene.fps),"-i","pipe:0"]
-        if scene.audio:
-            # Asset paths were confined by Scene. The user supplies the recording.
-            args += ["-i",str(scene.audio),"-map","0:v:0","-map","1:a:0","-af","apad","-c:a","aac","-b:a","160k"]
-        args += ["-t",f"{scene.duration:.9f}","-c:v","libx264","-preset","fast","-crf","18","-threads","2","-pix_fmt","yuv420p","-movflags","+faststart",str(tmp)]
-        proc=subprocess.Popen(args,stdin=subprocess.PIPE)
-        try:
-            for n in range(scene.frames):
-                proc.stdin.write(scene.frame(n).convert("RGB").tobytes())
-            proc.stdin.close()
-            if proc.wait(timeout=120)!=0:fail("encoder failed")
-        except BaseException:
-            proc.kill();proc.wait();raise
-        info=probe(tmp);video=next(x for x in info["streams"] if x["codec_type"]=="video")
-        if video["width"]!=scene.width or video["height"]!=scene.height or int(video.get("nb_frames",-1))!=scene.frames:
-            fail("encoded dimensions/frame count mismatch")
-        run(["ffmpeg","-v","error","-nostdin","-i",str(tmp),"-f","null","-"],timeout=180)
-        if path.exists():fail("output appeared during render")
-        # Publish complete verified file without overwriting an existing target.
-        os.link(tmp,path)
-    return {"output":str(path),"frames":scene.frames,"fps":scene.fps,"duration":scene.duration,"size":[scene.width,scene.height],"audio":bool(scene.audio),"seconds":round(time.monotonic()-start,2)}
 def lipsync(audio,out,rhubarb,dialog=None,recognizer="pocketSphinx"):
     audio=Path(audio).resolve();out=Path(out).resolve();binary=Path(rhubarb).resolve()
     if not audio.is_file() or not binary.is_file() or not os.access(binary,os.X_OK):fail("existing audio and verified executable required")
@@ -85,7 +52,8 @@ def main(argv=None):
     q=sub.add_parser("onion");q.add_argument("scene");q.add_argument("--frame",type=int,required=True);q.add_argument("--layer",required=True);q.add_argument("--step",type=int,default=2);q.add_argument("--out",required=True)
     q=sub.add_parser("rigcheck");q.add_argument("scene");q.add_argument("--step",type=int,default=1)
     q=sub.add_parser("pose");q.add_argument("scene");q.add_argument("--frame",type=int,default=0)
-    q=sub.add_parser("render");q.add_argument("scene");q.add_argument("--out",required=True)
+    q=sub.add_parser("render");q.add_argument("scene");q.add_argument("--out",required=True);q.add_argument("--cache-mib",type=int,default=0)
+    q=sub.add_parser("profile",help="time and hash sampled RGBA frames without writing video");q.add_argument("scene");q.add_argument("--cache-mib",type=int,default=0);q.add_argument("--start",type=int,default=0);q.add_argument("--step",type=int,default=1);q.add_argument("--max-frames",type=int,default=120)
     q=sub.add_parser("lipsync");q.add_argument("audio");q.add_argument("--out",required=True);q.add_argument("--rhubarb",required=True);q.add_argument("--dialog");q.add_argument("--recognizer",choices=["pocketSphinx","phonetic"],default="pocketSphinx")
     a=p.parse_args(argv)
     try:
@@ -139,7 +107,8 @@ def main(argv=None):
                         overlay.putalpha(ghost.getchannel("A").point(lambda x:round(x*.24)));im.alpha_composite(overlay)
                 im.alpha_composite(s.frame(a.frame,selected,True));im.save(out)
                 result={"output":str(out),"frame":a.frame,"layer":a.layer}
-            else:result=render(s,a.out)
+            elif a.command=="profile":result=profile(s,a.cache_mib,a.start,a.step,a.max_frames)
+            else:result=render(s,a.out,a.cache_mib)
         print(json.dumps(result,indent=2));return 0
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as e:
         print(f"animei: {e}",file=sys.stderr);return 2

@@ -215,8 +215,9 @@ class Scene:
                 self.assets[p]=im.convert("RGBA");self.total_pixels+=n
                 self.bboxes[id(self.assets[p])]=self.assets[p].getbbox(alpha_only=True)
         return self.assets[p]
-    def frame(self,index,layer_ids=None,transparent=False):
+    def frame(self,index,layer_ids=None,transparent=False,*,patch_cache=None):
         integer(index,"frame",0,self.frames-1)
+        if patch_cache is not None:patch_cache.bind(self)
         t=index/self.fps
         cam=self.camera.evaluate(t)
         # camera x/y is screen-space translation relative to canvas center.
@@ -241,6 +242,11 @@ class Scene:
             bounds=self.bboxes[id(im)]
             if not bounds:continue
             m=multiply(camera,tr);a,b,c,d,e,f=m
+            if patch_cache is not None:
+                key=(id(im),m,opacity)
+                cached=patch_cache.get_patch(key)
+                if cached is not None:
+                    output.alpha_composite(cached[0],dest=cached[1]);continue
             x0,y0,x1,y1=bounds
             corners=[(a*x+c*y+e,b*x+d*y+f) for x,y in ((x0,y0),(x1,y0),(x0,y1),(x1,y1))]
             margin=math.ceil(3*math.sqrt(a*a+b*b))+1
@@ -251,7 +257,10 @@ class Scene:
             if right<=left or bottom<=top:continue
             inv=inverse(m);A,C,E,B,D,F=inv
             inv=(A,C,E+A*left+C*top,B,D,F+B*left+D*top)
-            moved=im.transform((right-left,bottom-top),Image.Transform.AFFINE,inv,Image.Resampling.BICUBIC)
+            size=(right-left,bottom-top)
+            moved=(im.transform(size,Image.Transform.AFFINE,inv,Image.Resampling.BICUBIC)
+                   if patch_cache is None else patch_cache.transform(im,size,inv))
             if opacity<1:moved.putalpha(moved.getchannel("A").point(lambda x: round(x*opacity)))
+            if patch_cache is not None:patch_cache.put_patch(key,moved,(left,top))
             output.alpha_composite(moved,dest=(left,top))
         return output

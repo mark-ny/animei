@@ -2,6 +2,7 @@
 from __future__ import annotations
 import io
 import json
+import math
 from pathlib import Path
 import zipfile
 import xml.etree.ElementTree as ET
@@ -33,12 +34,60 @@ def flatten(commands):
     if len(out)<2:fail("path requires two points")
     return out
 
+
+def brush(im, shape, ss, remaining_pixels):
+    """Paint one pressure stroke as a union of variable-radius segments and round caps.
+
+    The mask gives even opacity at overlapping points and joints. Tangent quads
+    join discs without a row-of-beads artifact, even with sparse samples.
+    """
+    raw=shape.get("points")
+    if not isinstance(raw,list) or not 1<=len(raw)<=4096:fail("brush requires 1-4096 pressure points")
+    stroke=rgba(shape.get("stroke"))
+    width=number(shape.get("width",1),"brush width",.1,256)
+    points=[]
+    for point in raw:
+        if not isinstance(point,list) or len(point)!=3:fail("brush point requires [x,y,pressure]")
+        x,y=pos(point[:2]);pressure=number(point[2],"brush pressure",0,1)
+        points.append((x*ss,y*ss,width*ss*pressure/2))
+    if not any(r>0 for _,_,r in points):return 0
+    left=max(0,math.floor(min(x-r for x,y,r in points))-1)
+    top=max(0,math.floor(min(y-r for x,y,r in points))-1)
+    right=min(im.width,math.ceil(max(x+r for x,y,r in points))+2)
+    bottom=min(im.height,math.ceil(max(y+r for x,y,r in points))+2)
+    if right<=left or bottom<=top:return 0
+    pixels=(right-left)*(bottom-top)
+    if pixels>remaining_pixels:fail("brush raster work budget exceeded")
+    mask=Image.new("L",(right-left,bottom-top));d=ImageDraw.Draw(mask)
+    points=[(x-left,y-top,r) for x,y,r in points]
+    for x,y,r in points:
+        if r>0:d.ellipse((x-r,y-r,x+r,y+r),fill=255)
+    for (x,y,r),(X,Y,R) in zip(points,points[1:]):
+        dx,dy=X-x,Y-y;length=math.hypot(dx,dy)
+        if length<=abs(r-R):continue # smaller disc lies within larger disc
+        ux,uy=dx/length,dy/length
+        a=(r-R)/length;b=math.sqrt(max(0,1-a*a))
+        nx,ny=ux*a-uy*b,uy*a+ux*b
+        mx,my=ux*a+uy*b,uy*a-ux*b
+        d.polygon([(x+r*nx,y+r*ny),(X+R*nx,Y+R*ny),(X+R*mx,Y+R*my),(x+r*mx,y+r*my)],fill=255)
+    if stroke[3]!=255:mask=mask.point(lambda a:round(a*stroke[3]/255))
+    patch=Image.new("RGBA",mask.size,stroke);patch.putalpha(mask)
+    im.alpha_composite(patch,dest=(left,top))
+    return pixels
+
 def render_layer(layer,size,ss):
     w,h=size;im=Image.new("RGBA",(w*ss,h*ss));draw=ImageDraw.Draw(im)
     strokes=layer.get("shapes",[])
     if not isinstance(strokes,list) or len(strokes)>2000:fail("invalid or too many shapes")
+    # Limit expensive per-stroke mask work even for an adversarial document.
+    brush_budget=8*w*h*ss*ss
     for s in strokes:
-        kind=s["type"];fill=rgba(s["fill"]) if s.get("fill") else None
+        if not isinstance(s,dict):fail("paint shape must be an object")
+        kind=s.get("type")
+        if kind=="brush":
+            brush_budget-=brush(im,s,ss,brush_budget)
+            continue
+        fill=rgba(s["fill"]) if s.get("fill") else None
         stroke=rgba(s["stroke"]) if s.get("stroke") else None
         width=max(1,round(number(s.get("width",1),"stroke width",.1,256)*ss))
         if kind in ("rect","ellipse"):
@@ -88,5 +137,5 @@ def paint(document,out):
         z.writestr("stack.xml",ET.tostring(root,encoding="utf-8"))
         z.writestr("mergedimage.png",png(merged))
         thumb=merged.copy();thumb.thumbnail((256,256));z.writestr("Thumbnails/thumbnail.png",png(thumb))
-    (out/"layers.json").write_text(json.dumps({"width":w,"height":h,"layers":[{"name":n,"asset":f} for n,_,f,_ in data]},indent=2))
+    (out/"layers.json").write_text(json.dumps({"width":w,"height":h,"layers":[{"name":n,"asset":f,"opacity":1.0,"visible":v} for n,_,f,v in data]},indent=2))
     return out/"artwork.ora"

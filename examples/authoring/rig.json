@@ -1,0 +1,34 @@
+{
+  "controls": [
+    {
+      "id": "torso",
+      "pivot": [
+        255,
+        395
+      ]
+    },
+    {
+      "id": "head",
+      "pivot": [
+        255,
+        322
+      ],
+      "parent": "torso"
+    },
+    {
+      "id": "wave",
+      "pivot": [
+        357,
+        420
+      ],
+      "parent": "torso"
+    }
+  ],
+  "attachments": {
+    "Coat": "torso",
+    "Neck": "torso",
+    "Face": "head",
+    "Hair": "head",
+    "Forearm": "wave"
+  }
+}

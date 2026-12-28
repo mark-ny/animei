@@ -1,2 +1,2 @@
 """Macro Anime Engine: deterministic, scriptable 2D animation."""
-__version__ = "0.2.0"
+__version__ = "0.3.0"

@@ -17,6 +17,9 @@ The observed Krita headers are GPL-2.0-or-later; the Rhubarb source is MIT with 
 
 Version 0.2 adds independently written analytic 2-bone inverse kinematics, weighted triangular skin deformation using optional NumPy, keyed morphs and bounded OpenRaster import. These are CPU tools rather than a GUI or a generative system.
 
+- **acting.py**: offline reusable poses, beat and secondary-motion compiler.
+- **authoring.py**: validated rig templates from named aligned source layers.
+- **rendering.py**: local bounded cache, profiler and verified streaming rendering.
 - **core.py**: scene validation, bounded source loading, independent numeric channels, transformations, cel and mouth cue evaluation, parent hierarchy, clipped affine compositing.
 - **rig.py**: inverse kinematics, bind/pose matrices, morphs and premultiplied CPU triangle rasterization.
 - **ora.py**: bounded OpenRaster ingestion for compatible layers.
@@ -31,7 +34,7 @@ Why Python first? Minimal implementation and dependency footprint, quick testing
 
 1. **0.1 alpha — this commit:** documented working local scene system, paint/export, animation and lip-sync CLI.
 2. **0.2 art/acting and motion — implemented:** basic safe OpenRaster import, analytic two-bone reach, layer-based bone hierarchy, weighted skin deformation, keyed mesh morphs, pose/rig validation and 120-frame proof.
-3. **0.3 motion/animation:** pressure-like strokes and masks, custom bezier timing, more robust multi-bone constraints, richer facial and reusable rig editor/pose library, timing sheets, hand and eye direction, multi-shot continuity and background camera parallax.
+3. **0.3 acting, authoring and reliability — implemented:** tapered pressure ink, explicit named-layer rig template, reusable pose/beat compiler, additive secondary motion, optional bounded exact raster caching, deterministic profiling, encoder stall protection and decoded-frame checks. Still pending: arbitrary clip masks/brush smoothing, contact-locked walk cycles, general multi-bone/IK constraints, richer facial expressions, shot timing and agent-side reusable rig editing.
 4. **0.4 speech/agent API:** optional better local recognizers, portable cue format and audio alignment benchmarking, safe structured API, reproducible asset cache, review ledger and scene diff.
 5. **0.5 performance:** profile, test SIMD and native/wgpu/Rust or WASM compositor selectively; cache dirty layers and tile updates; benchmark on low-memory Linux.
 6. **Production-quality:** strong original character designs, art direction, key poses and in-betweens, cleanup/paint, compositing, voice performance and human QC. Optional licensed image/video models only when explicitly selected and suitable. Studio-quality films require more than a renderer.
