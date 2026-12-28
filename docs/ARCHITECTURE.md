@@ -1,0 +1,35 @@
+# Architecture study, independent implementation and roadmap
+
+## Source study
+
+We inspected the public source architecture instead of trying to copy an entire desktop editor.
+
+| Reference at inspected revision | Architectural observation | Animei v0.1 choice |
+| --- | --- | --- |
+| [KDE Krita, 1bc5dbbf](https://github.com/KDE/krita/tree/1bc5dbbfbd6d1eea0a3ec1ff52db8b97ca22999f/libs/image) — kis_paint_layer.h, kis_group_layer.h, kis_raster_keyframe_channel.h, kis_scalar_keyframe_channel.h, kis_keyframe_channel.h, kis_image_animation_interface.h | Layer content, keyframe channels and time-dependent projection are separate concepts. Raster frames and numeric properties behave differently. Background jobs invalidate cached frames. | Transparent layer assets, held cels, independently interpolated numeric tracks, deterministic frame evaluation and constrained asset cache. OpenRaster export is an interoperable file format, not a Krita-source derivative. |
+| [Krita animation manual](https://docs.krita.org/en/user_manual/animation.html) | Onion skins and timeline help an artist compare poses. | Local onion-skin preview for one selected layer. |
+| [Rhubarb Lip Sync, 9b9573cd](https://github.com/DanielSWolf/rhubarb-lip-sync/tree/9b9573cd21b253c9ba58739bbd1aa0b50b991bff/rhubarb/src) — recognition/Recognizer.h, core/Shape.h, animation/mouthAnimation.cpp, timingOptimization.cpp | The system distinguishes speech recognition, time intervals, visual shapes and timing optimization. | Interoperate with official tool through a local process, JSON cue reader, half-open interval selection and gap rest pose. We did not copy or reimplement the recognizer. |
+| [Sculta](https://github.com/wrong-nebula/sculta) | A focused headless engine exposes a machine-readable workflow instead of reproducing a full desktop GUI. | Small CLI with validate, paint, preview, onion, lipsync, render. No GUI or full editor dependency. |
+
+The observed Krita headers are GPL-2.0-or-later; the Rhubarb source is MIT with third-party notices. Animei independently implements generic rendering concepts in Python/Pillow. No Krita or Rhubarb code or binaries are vendored. See NOTICES.md. The adapter uses a locally installed Rhubarb binary only on the supplied audio.
+
+## Modules
+
+- **core.py**: scene validation, bounded source loading, independent numeric channels, transformations, cel and mouth cue evaluation, parent hierarchy, clipped affine compositing.
+- **paint.py**: deterministic path flattening and antialiased primitives, transparent layers and OpenRaster export.
+- **cli.py**: human/agent CLI, private local Rhubarb integration, layer onion skin, frame preview, streaming FFmpeg encoder and output verification.
+- **examples/make_demo.py**: original code-generated fictional character with editable layers and poses.
+- **tests**: boundary handling, interpolation, path confinement, parent validity, raster position, ORA and rendering integration.
+
+Why Python first? Minimal implementation and dependency footprint, quick testing, portability and maintainability. It is not a single 1.7 MB binary; Pillow and FFmpeg are external dependencies. The video pipeline streams one rendered frame at a time rather than storing all frames. Native Rust or WASM acceleration is a later profiling-led step, not an unmeasured performance promise.
+
+## Development roadmap
+
+1. **0.1 alpha — this commit:** documented working local scene system, paint/export, animation and lip-sync CLI.
+2. **0.2 art/acting:** import OpenRaster with safe bounded parsing; richer pressure-like strokes and brush engine, custom easing curves, masks, selective onion skin and reusable layered character rig editor, pose library.
+3. **0.3 motion/animation:** bone chains, inverse kinematics, mesh deformation, facial blend shapes, timing sheets, hand and eye direction, multi-shot continuity and background camera parallax.
+4. **0.4 speech/agent API:** optional better local recognizers, portable cue format and audio alignment benchmarking, safe structured API, reproducible asset cache, review ledger and scene diff.
+5. **0.5 performance:** profile, test SIMD and native/wgpu/Rust or WASM compositor selectively; cache dirty layers and tile updates; benchmark on low-memory Linux.
+6. **Production-quality:** strong original character designs, art direction, key poses and in-betweens, cleanup/paint, compositing, voice performance and human QC. Optional licensed image/video models only when explicitly selected and suitable. Studio-quality films require more than a renderer.
+
+These are development goals, not claims that the alpha creates complete studio anime movies or performs learned model training.
