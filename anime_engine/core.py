@@ -166,6 +166,9 @@ class Scene:
                 if len({x[0] for x in cels})!=len(cels) or cels[0][0]!=0: fail("unique cel times must begin at zero")
                 layer["cels"]=[(t,self.image(name)) for t,name in cels]
                 layer["times"]=[t for t,_ in cels]
+            if "mesh" in entry:
+                if "asset" not in layer:fail("mesh needs a single asset")
+                layer["mesh_spec"]=entry["mesh"]
             self.layers.append(layer);self.ids[ident]=layer
         for l in self.layers:
             seen=set();key=l["id"]
@@ -173,6 +176,35 @@ class Scene:
                 if key in seen or key not in self.ids: fail("parent cycle or missing parent")
                 seen.add(key);key=self.ids[key]["parent"]
         self.layers.sort(key=lambda l:(l["z"],l["order"]))
+        from .rig import Mesh, IK
+        self.ik=[]
+        constraints=d.get("ik",[])
+        if not isinstance(constraints,list) or len(constraints)>16:fail("invalid IK constraint count")
+        controlled=set()
+        for spec in constraints:
+            c=IK(spec,self.ids)
+            if {c.upper,c.lower}&controlled:fail("overlapping IK chains")
+            controlled.update([c.upper,c.lower]);self.ik.append(c)
+        for l in self.layers:
+            if "mesh_spec" in l:
+                l["mesh"]=Mesh(l.pop("mesh_spec"),l["asset"],self.ids,self.duration)
+                if l["mesh"].weights is not None and any(len(ch)>1 for ch in l["track"].channels.values()):fail("skinned mesh transforms follow bones; animate the bones instead")
+        self.bind,_=self.world_matrices(0,rest=True)
+    def world_matrices(self,t,rest=False):
+        locals_={l["id"]:(dict(l["track"].base) if rest else l["track"].evaluate(t)) for l in self.layers}
+        if not rest:
+            for c in self.ik:c.apply(locals_)
+        world={};opacity={}
+        def resolve(ident):
+            if ident not in world:
+                l=self.ids[ident];tr=locals_[ident]
+                a=matrix(tr,l["pivot"]);alpha=tr["opacity"]
+                if l["parent"] is not None:
+                    resolve(l["parent"]);a=multiply(world[l["parent"]],a);alpha*=opacity[l["parent"]]
+                world[ident]=a;opacity[ident]=alpha
+        for ident in locals_:resolve(ident)
+        return world,opacity
+
     def image(self,name):
         p=local_file(self.root,name)
         if p not in self.assets:
@@ -191,23 +223,21 @@ class Scene:
         cam["x"]+=self.width/2;cam["y"]+=self.height/2
         camera=matrix(cam,(self.width/2,self.height/2))
         output=Image.new("RGBA",self.size,(0,0,0,0) if transparent else self.background)
-        memo={}
-        def world(layer):
-            ident=layer["id"]
-            if ident not in memo:
-                tr=layer["track"].evaluate(t);a=matrix(tr,layer["pivot"]);op=tr["opacity"]
-                if layer["parent"] is not None:
-                    parent,alpha=world(self.ids[layer["parent"]]);a=multiply(parent,a);op*=alpha
-                memo[ident]=(a,op)
-            return memo[ident]
+        world,opacities=self.world_matrices(t)
         for layer in self.layers:
             if layer_ids is not None and layer["id"] not in layer_ids:continue
             im=layer.get("asset")
             if "mouths" in layer: im=layer["mouths"][layer["cues"].at(t-layer["offset"])]
             if "cels" in layer: im=layer["cels"][bisect.bisect_right(layer["times"],t)-1][1]
             if im is None: continue
-            tr,opacity=world(layer)
+            tr,opacity=world[layer["id"]],opacities[layer["id"]]
             if opacity<=0:continue
+            if "mesh" in layer:
+                mesh=layer["mesh"];dest=mesh.deform(t,layer["id"],world,self.bind,camera)
+                try:patch=mesh.rasterize(dest,self.size,opacity)
+                except ValueError as e:fail(f"frame {index}, {layer['id']}: {e}")
+                if patch:output.alpha_composite(patch[0],dest=patch[1])
+                continue
             bounds=self.bboxes[id(im)]
             if not bounds:continue
             m=multiply(camera,tr);a,b,c,d,e,f=m

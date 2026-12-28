@@ -51,6 +51,10 @@ Shapes: ellipse, rect (optional radius), polygon/line (points), path (one subpat
 
 `macro-anime paint art.json --out ink` produces individual PNGs, `layers.json`, merged PNG and standard OpenRaster in a directory. Use a new output directory for a new artwork version. Render/preview output won't overwrite existing files.
 
+## Version 0.2
+
+See [RIG.md](RIG.md) for IK, bind pose, skin weights, morph targets, diagnostic commands, and OpenRaster import. Existing version-1 scenes remain supported.
+
 ## Quality checks
 
 Inspect at actual screen aspect and mobile size. Work with three key poses and a real-speed 2–3 second motion proof. Correct contact, silhouettes, expression changes and hand/eye direction first. Have someone assess acting and timing, not just decode success. Ensure legal artwork/audio rights and verify the final audio/video with the human viewer. Never claim a demo is a full scene generation model.

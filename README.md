@@ -4,14 +4,15 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.1.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and does not yet have deformable meshes, a brush GUI, generative AI, or its own speech recognizer.
+**Version 0.2.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
 
 ## Features
 
 - Headless antialiased vector-like ink and paint: paths (line and cubic), polygon, ellipse, rounded rectangle, layered transparency, visible/hidden layers.
-- Export PNG sprites, merged PNG and **editable OpenRaster (.ora)** for use in Krita and compatible software.
+- Import and export **editable OpenRaster (.ora)** artwork; compatible normal-alpha layers and opaque groups, local bounded parsing. Export PNG sprites and merged preview.
 - Deterministic scene JSON, sparse keyframes, easing, parent transforms and pivots, opacity, depth/layer order, camera pan/zoom/rotation.
 - Cel switching, blink/pose alternatives, nine mouth-shape cels, Rhubarb-compatible timed cues. Closed mouth in gaps.
+- Articulated two-joint reach constraints; weighted skeletal meshes and timed morphs for expressive artwork. Optional NumPy CPU rasterizer. Rigcheck verifies every frame for flipped triangles and reports target distances.
 - Local, optional Rhubarb adapter converts an existing recording into editable mouth cues; no voice generation or cloud API.
 - Onion-skin diagnostic for a chosen layer and a frame preview.
 - Streaming frame-by-frame H.264 video export with optional source narration, exact frame count and full decode verification.
@@ -46,7 +47,17 @@ macro-anime lipsync project/voice.wav --rhubarb /path/to/rhubarb --dialog projec
 macro-anime render project/scene.json --out project/proof.mp4
 ```
 
-Read [scene and ink document format](docs/SCENE.md) and the [architecture study and roadmap](docs/ARCHITECTURE.md). See [NOTICES.md](NOTICES.md) for provenance and third-party licensing. No upstream code, executables, artwork, private narration or model weights are bundled here.
+For articulation, install the optional mesh dependency and render the original non-brand calibration actor:
+
+```bash
+python -m pip install -e ".[mesh]"
+python examples/make_rig_demo.py renders/rig
+macro-anime rigcheck renders/rig/rig-scene.json
+macro-anime render renders/rig/rig-scene.json --out renders/rig/proof.mp4
+macro-anime ora-import renders/rig/ink/artwork.ora --out renders/import
+```
+
+Read [rig setup and deformation](docs/RIG.md). Read [scene and ink document format](docs/SCENE.md) and the [architecture study and roadmap](docs/ARCHITECTURE.md). See [NOTICES.md](NOTICES.md) for provenance and third-party licensing. No upstream code, executables, artwork, private narration or model weights are bundled here.
 
 ## Design philosophy
 

@@ -11,6 +11,7 @@ import time
 from . import __version__
 from .core import Scene, MouthCues, read_json, fail, integer
 from .paint import paint
+from .ora import import_ora
 from PIL import Image
 
 def run(args,timeout=120):
@@ -78,18 +79,49 @@ def main(argv=None):
     p.add_argument("--version",action="version",version=__version__)
     sub=p.add_subparsers(dest="command",required=True)
     q=sub.add_parser("paint");q.add_argument("document");q.add_argument("--out",required=True)
+    q=sub.add_parser("ora-import");q.add_argument("document");q.add_argument("--out",required=True)
     q=sub.add_parser("validate");q.add_argument("scene")
     q=sub.add_parser("preview");q.add_argument("scene");q.add_argument("--frame",type=int,default=0);q.add_argument("--out",required=True)
     q=sub.add_parser("onion");q.add_argument("scene");q.add_argument("--frame",type=int,required=True);q.add_argument("--layer",required=True);q.add_argument("--step",type=int,default=2);q.add_argument("--out",required=True)
+    q=sub.add_parser("rigcheck");q.add_argument("scene");q.add_argument("--step",type=int,default=1)
+    q=sub.add_parser("pose");q.add_argument("scene");q.add_argument("--frame",type=int,default=0)
     q=sub.add_parser("render");q.add_argument("scene");q.add_argument("--out",required=True)
     q=sub.add_parser("lipsync");q.add_argument("audio");q.add_argument("--out",required=True);q.add_argument("--rhubarb",required=True);q.add_argument("--dialog");q.add_argument("--recognizer",choices=["pocketSphinx","phonetic"],default="pocketSphinx")
     a=p.parse_args(argv)
     try:
         if a.command=="paint": result={"output":str(paint(a.document,a.out))}
+        elif a.command=="ora-import":result=import_ora(a.document,a.out)
         elif a.command=="lipsync":result=lipsync(a.audio,a.out,a.rhubarb,a.dialog,a.recognizer)
         else:
             s=Scene(a.scene)
             if a.command=="validate":result={"valid":True,"frames":s.frames,"size":s.size,"fps":s.fps,"duration":s.duration,"layers":len(s.layers)}
+            elif a.command=="pose":
+                integer(a.frame,"frame",0,s.frames-1)
+                world,opacity=s.world_matrices(a.frame/s.fps)
+                result={"frame":a.frame,"world":world,"opacity":opacity}
+            elif a.command=="rigcheck":
+                from .core import IDENTITY
+                from .rig import point
+                import math
+                integer(a.step,"step",1,60)
+                count=0;triangles=0;max_target_gap=0.
+                meshes=[l for l in s.layers if "mesh" in l]
+                indices=list(range(0,s.frames,a.step))
+                if indices[-1]!=s.frames-1:indices.append(s.frames-1)
+                if len(indices)*sum(len(l["mesh"].triangles) for l in meshes)>8_000_000:
+                    fail("rigcheck facet budget exceeded; increase --step, then check key intervals densely")
+                for n in indices:
+                    t=n/s.fps;world,_=s.world_matrices(t)
+                    for l in meshes:
+                        m=l["mesh"];dest=m.deform(t,l["id"],world,s.bind,IDENTITY)
+                        try:m.check_pose(dest)
+                        except ValueError as e:fail(f"frame {n} layer {l['id']}: {e}")
+                        triangles+=len(m.triangles)
+                    for c in s.ik:
+                        end=point(world[c.lower],c.b,0);target=point(world[c.target],0,0)
+                        max_target_gap=max(max_target_gap,math.dist(end,target))
+                    count+=1
+                result={"checked_frames":count,"total_frames":s.frames,"triangles_checked":triangles,"foldovers":0,"ik_chains":len(s.ik),"max_target_gap_px":round(max_target_gap,5),"note":"Gap can be intentional on unreachable targets. Geometry checks do not judge visual quality."}
             elif a.command=="preview":
                 out=Path(a.out);out.parent.mkdir(parents=True,exist_ok=True)
                 if out.exists():fail("preview output exists")
