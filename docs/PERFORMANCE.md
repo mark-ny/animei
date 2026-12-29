@@ -36,6 +36,16 @@ separate process; on systems without resource usage reporting it is null.
 and sets a shared upper bound for cached RGBA/RGBa pixel buffers. Cache entries
 are limited to 128 and use least-recently-used eviction. The cached intermediate
 is the same premultiplied RGBa used by Pillow's RGBA bicubic transform.
+To avoid cache pollution during a moving-camera shot, rigid patches are
+admitted only on their second exact observation within a bounded history of
+256 keys. That history stores no raster buffers, is cleared when binding a
+new scene and does not count against the pixel budget. One-use patches never
+displace cached reusable sources. Repeated patches and premultiplied sources
+continue to share the LRU budget, so holds can still exploit patch reuse.
+Statistics report `patch_bypasses` (first observations retained as keys),
+`patch_admissions` (repeated observations admitted), `patch_oversize`
+(patches too large for the budget), and `recent_patch_keys` (current
+key-history size).
 A rigid raster patch is reused only for an identical asset, exact composed
 transform including camera, and exact inherited opacity in the same scene.
 Meshes are deliberately not cached: mesh deformation and fold checks still run.
@@ -113,3 +123,44 @@ in this larger moving-camera scene: a useful failure case for cache admission
 work, not evidence of an HD speedup. HD decoded frames: 120/120. All 29
 regression tests passed. This proof uses diagnostic illustration, not final
 studio-quality artwork.
+
+### Reproduce cache-admission benchmark at HD
+
+The benchmark now supports a direct HD scene-space render, not an upscale of
+an encoded video, and verifies exact RGBA equivalence before emitting reports:
+
+```sh
+PYTHONPATH=. python examples/benchmark_render.py renders/benchmark-hd --hd --cache-mib 16
+# For a bounded preview of the moving-camera workload:
+PYTHONPATH=. python examples/benchmark_render.py renders/benchmark-hd-preview --hd --workload animated_camera --max-frames 48
+```
+
+Each cache setting runs in a fresh process. Compare the same revision, scene,
+sample and Pillow version; compare timing cautiously on shared hardware.
+A short sample is not evidence for full-shot or 4K performance.
+
+A full 120-frame moving-camera comparison on a Linux x86_64 cloud worker
+(Python 3.12.16, Pillow 13.0.0, NumPy 2.3.5, 9 visible logical CPUs)
+compared the prior 0.3 LRU policy to the new two-touch policy with 16 MiB
+enabled, on the same neutral HD scene:
+
+| Measurement | Cache off | Prior LRU | Two-touch |
+|---|---:|---:|---:|
+| Profile rendering | 72.9795 s | 85.6764 s | 81.9711 s |
+| Peak process RSS (excludes FFmpeg) | 95.391 MiB | 119.781 MiB | 101.094 MiB |
+| Peak cached pixel bytes | — | 16,775,624 | 8,305,664 |
+| Source hits / misses | — | 0 / 600 | 595 / 5 |
+| Patch hits / misses | — | 0 / 600 | 0 / 600 |
+| Resident cache evictions | — | 1,192 | 0 |
+
+The aggregate exact RGBA SHA-256 was identical for all three runs:
+`5b0221ed3346bf02a83ab4e6caf67f40cc39266e33cd1589275b20a461381f99`.
+The two-touch run bypassed all 600 one-use camera patches, leaving only five
+source intermediates in the cache and a capped 256-key history. This is a
+repeatable reduction in cache churn for this workload, but the wall time and
+peak RSS are single observed measurements with other agents running on the
+same machine. The 4.3% observed frame-rendering improvement is not a guaranteed
+speedup; in fact, the later uncached run was faster than both cached runs on
+this shared machine, so leave caching disabled unless profiling shows a benefit.
+The new policy can miss more early frames of a static shot because it
+requires an additional exact observation before caching a patch.

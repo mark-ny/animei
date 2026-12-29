@@ -29,6 +29,7 @@
     "Neck": "torso",
     "Face": "head",
     "Hair": "head",
-    "Forearm": "wave"
+    "Forearm": "wave",
+    "Coat Shade": "torso"
   }
 }

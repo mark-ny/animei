@@ -51,7 +51,7 @@ class RenderingTests(unittest.TestCase):
             s = self.scene()
             cache = PatchCache(1)
             for i in range(s.frames):
-                for layers, transparent in ((None, False), ({"a", "c"}, True)):
+                for layers, transparent in ((None, False), ({"a", "c"}, True), (None, False)):
                     self.assertEqual(s.frame(i, layers, transparent).tobytes(),
                                      s.frame(i, layers, transparent, patch_cache=cache).tobytes())
             self.assertGreater(cache.stats()["patch_hits"], 0)
@@ -65,12 +65,45 @@ class RenderingTests(unittest.TestCase):
         image = Image.new("RGBA", (512, 512))
         for i in range(4):
             cache.put_patch((i,), image, (0, 0))
+            self.assertIsNone(cache.get_patch((i,)))
+            cache.put_patch((i,), image, (0, 0))
+            self.assertIs(cache.get_patch((i,))[0], image)
         self.assertEqual(cache.stats()["entries"], 1)
         self.assertEqual(cache.stats()["evictions"], 3)
         cache.put_patch(("oversize",), Image.new("RGBA", (513, 512)), (0, 0))
         self.assertEqual(cache.stats()["entries"], 1)
+        self.assertEqual(cache.stats()["patch_oversize"], 1)
+        cache.put_patch(("first-touch",), image, (0, 0))
+        self.assertEqual(cache.stats()["recent_patch_keys"], 1)
         cache.bind(self.scene())
         self.assertEqual(cache.stats()["entries"], 0)
+        self.assertEqual(cache.stats()["recent_patch_keys"], 0)
+        cache.put_patch(("first-touch",), image, (0, 0))
+        self.assertIsNone(cache.get_patch(("first-touch",)))
+
+    def test_unique_camera_patches_do_not_evict_sources_or_grow_unbounded(self):
+        cache = PatchCache(1)
+        cache.bind(self.scene())
+        source = Image.new("RGBA", (256, 256), (198, 32, 62, 105))
+        patch = Image.new("RGBA", (512, 512))
+        affine = (1., 0., 0., 0., 1., 0.)
+        for i in range(400):
+            # Reusable source alongside a stream of one-use large patches.
+            cache.transform(source, (2, 2), affine)
+            cache.put_patch((i,), patch, (0, 0))
+        stats = cache.stats()
+        self.assertEqual(stats["source_misses"], 1)
+        self.assertEqual(stats["source_hits"], 399)
+        self.assertEqual(stats["evictions"], 0)
+        self.assertEqual(stats["patch_bypasses"], 400)
+        self.assertEqual(stats["recent_patch_keys"], 256)
+        self.assertLessEqual(stats["peak_cached_bytes"], 1024 * 1024)
+        self.assertEqual(stats["entries"], 1)
+        # A recently repeated exact patch becomes a reusable resident.
+        cache.put_patch((399,), patch, (0, 0))
+        self.assertIs(cache.get_patch((399,))[0], patch)
+        self.assertEqual(cache.stats()["patch_admissions"], 1)
+        self.assertEqual(cache.stats()["evictions"], 1)
 
     def test_profile_is_deterministic_and_validates_arguments(self):
         s = self.scene()

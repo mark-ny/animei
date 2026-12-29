@@ -38,8 +38,9 @@ def compile_acting(scene, recipe):
 
     Poses are absolute local transforms. Unspecified channels retain their previous
     values. Secondary motion is additive and evaluated over the existing curve.
+    Optional contact pins are baked last into existing IK target tracks.
     """
-    _fields(recipe, {"version", "poses", "beats", "secondary"}, "acting recipe")
+    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts"}, "acting recipe")
     if recipe.get("version") != 1:
         fail("acting recipe version must be 1")
     scene = copy.deepcopy(scene)
@@ -160,6 +161,8 @@ def compile_acting(scene, recipe):
         final.sort(key=lambda key:key["t"])
         Track(layer.get("transform"), final, duration)
         layer["keyframes"] = final
+    from .contacts import bake_contacts
+    bake_contacts(scene, recipe.get("contacts", []))
     return scene
 
 

@@ -25,6 +25,10 @@ class PatchCache:
         integer(mib, "cache MiB", 1, 128)
         self.budget = mib * 1024 * 1024
         self.entries = OrderedDict()
+        # A small, key-only history prevents one-off animated transforms from
+        # polluting the shared pixel budget. It is scoped to the same scene.
+        self.recent_patches = OrderedDict()
+        self.patch_bypasses = self.patch_admissions = self.patch_oversize = 0
         self.bytes = self.peak_bytes = self.evictions = 0
         self.patch_hits = self.patch_misses = 0
         self.source_hits = self.source_misses = 0
@@ -33,6 +37,7 @@ class PatchCache:
     def bind(self, scene):
         if self.scene is not scene:
             self.entries.clear()
+            self.recent_patches.clear()
             self.bytes = 0
             self.scene = scene
 
@@ -64,6 +69,22 @@ class PatchCache:
         return value
 
     def put_patch(self, key, image, dest):
+        # Admit an exact raster patch only after a repeated observation.
+        # A camera pan/zoom usually generates a new key every frame, while
+        # holds and static layers benefit after a short warm-up. Oversize
+        # patches can never fit and do not need history slots.
+        if image.width * image.height * 4 > self.budget:
+            self.patch_oversize += 1
+            return
+        if ("patch", key) not in self.entries:
+            if key not in self.recent_patches:
+                self.recent_patches[key] = None
+                if len(self.recent_patches) > 256:
+                    self.recent_patches.popitem(last=False)
+                self.patch_bypasses += 1
+                return
+            self.recent_patches.pop(key)
+            self.patch_admissions += 1
         self._put(("patch", key), (image, dest), image)
 
     def transform(self, source, size, affine):
@@ -84,7 +105,11 @@ class PatchCache:
         return dict(budget_bytes=self.budget, peak_cached_bytes=self.peak_bytes,
                     entries=len(self.entries), evictions=self.evictions,
                     patch_hits=self.patch_hits, patch_misses=self.patch_misses,
-                    source_hits=self.source_hits, source_misses=self.source_misses)
+                    source_hits=self.source_hits, source_misses=self.source_misses,
+                    patch_bypasses=self.patch_bypasses,
+                    patch_admissions=self.patch_admissions,
+                    patch_oversize=self.patch_oversize,
+                    recent_patch_keys=len(self.recent_patches))
 
 
 def make_cache(mib):

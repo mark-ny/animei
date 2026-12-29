@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import zipfile
 import xml.etree.ElementTree as ET
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageChops
 from .core import read_json, integer, number, rgba, fail
 
 def png(im):
@@ -35,7 +35,25 @@ def flatten(commands):
     return out
 
 
-def brush(im, shape, ss, remaining_pixels):
+def smooth_brush_points(points, passes):
+    """Corner-cut the sampled centers and radii, preserving both endpoint samples.
+
+    Convex interpolation keeps pressure nonnegative and within the input range;
+    no extrapolation overshoot. Each pass at most doubles the sample count.
+    Straight one/two-sample strokes need no smoothing.
+    """
+    if len(points)<3:return points
+    for _ in range(passes):
+        smooth=[points[0]]
+        for a,b in zip(points,points[1:]):
+            smooth.append(tuple((3*x+y)/4 for x,y in zip(a,b)))
+            smooth.append(tuple((x+3*y)/4 for x,y in zip(a,b)))
+        smooth.append(points[-1])
+        points=smooth
+    return points
+
+
+def brush(im, shape, ss, remaining_pixels, remaining_samples):
     """Paint one pressure stroke as a union of variable-radius segments and round caps.
 
     The mask gives even opacity at overlapping points and joints. Tangent quads
@@ -50,12 +68,16 @@ def brush(im, shape, ss, remaining_pixels):
         if not isinstance(point,list) or len(point)!=3:fail("brush point requires [x,y,pressure]")
         x,y=pos(point[:2]);pressure=number(point[2],"brush pressure",0,1)
         points.append((x*ss,y*ss,width*ss*pressure/2))
-    if not any(r>0 for _,_,r in points):return 0
+    passes=integer(shape.get("smoothing",0),"brush smoothing passes",0,2)
+    samples=len(points)*(2**passes if len(points)>=3 else 1)
+    if samples>remaining_samples:fail("brush sample work budget exceeded")
+    points=smooth_brush_points(points,passes)
+    if not any(r>0 for _,_,r in points):return 0,samples
     left=max(0,math.floor(min(x-r for x,y,r in points))-1)
     top=max(0,math.floor(min(y-r for x,y,r in points))-1)
     right=min(im.width,math.ceil(max(x+r for x,y,r in points))+2)
     bottom=min(im.height,math.ceil(max(y+r for x,y,r in points))+2)
-    if right<=left or bottom<=top:return 0
+    if right<=left or bottom<=top:return 0,samples
     pixels=(right-left)*(bottom-top)
     if pixels>remaining_pixels:fail("brush raster work budget exceeded")
     mask=Image.new("L",(right-left,bottom-top));d=ImageDraw.Draw(mask)
@@ -73,7 +95,7 @@ def brush(im, shape, ss, remaining_pixels):
     if stroke[3]!=255:mask=mask.point(lambda a:round(a*stroke[3]/255))
     patch=Image.new("RGBA",mask.size,stroke);patch.putalpha(mask)
     im.alpha_composite(patch,dest=(left,top))
-    return pixels
+    return pixels,samples
 
 def render_layer(layer,size,ss):
     w,h=size;im=Image.new("RGBA",(w*ss,h*ss));draw=ImageDraw.Draw(im)
@@ -81,11 +103,13 @@ def render_layer(layer,size,ss):
     if not isinstance(strokes,list) or len(strokes)>2000:fail("invalid or too many shapes")
     # Limit expensive per-stroke mask work even for an adversarial document.
     brush_budget=8*w*h*ss*ss
+    sample_budget=262144
     for s in strokes:
         if not isinstance(s,dict):fail("paint shape must be an object")
         kind=s.get("type")
         if kind=="brush":
-            brush_budget-=brush(im,s,ss,brush_budget)
+            pixels,samples=brush(im,s,ss,brush_budget,sample_budget)
+            brush_budget-=pixels;sample_budget-=samples
             continue
         fill=rgba(s["fill"]) if s.get("fill") else None
         stroke=rgba(s["stroke"]) if s.get("stroke") else None
@@ -109,21 +133,49 @@ def render_layer(layer,size,ss):
         else:fail(f"unsupported paint shape {kind}")
     return im.resize(size,Image.Resampling.LANCZOS) if ss!=1 else im
 
+def layer_layout(layers):
+    """Resolve one backward alpha-clip edge per layer before writing files.
+
+    Backward-only dependencies are acyclic. For compatibility, existing
+    documents with no clip edges may still use duplicate names. A clip-enabled
+    document must have unique names so references are unambiguous.
+    """
+    seen=set();layout=[]
+    uses_clips=any(isinstance(layer,dict) and "clip_to" in layer for layer in layers)
+    for i,layer in enumerate(layers):
+        if not isinstance(layer,dict):fail("paint layer must be an object")
+        name=layer.get("name",f"Layer {i:03d}")
+        if not isinstance(name,str) or not name.strip() or len(name)>256:
+            fail("paint layer requires a nonempty name of at most 256 characters")
+        visible=layer.get("visible",True)
+        if not isinstance(visible,bool):fail("visible must be boolean")
+        clip=layer.get("clip_to")
+        if "clip_to" in layer and (not isinstance(clip,str) or clip not in seen):
+            fail("clip_to must name an earlier layer")
+        if uses_clips and name in seen:fail("clip-enabled paint layers require unique names")
+        seen.add(name);layout.append((name,visible,clip))
+    return layout
+
+
 def paint(document,out):
     d=read_json(document);w=integer(d["width"],"width",16,2048);h=integer(d["height"],"height",16,2048)
     ss=integer(d.get("supersampling",2),"supersampling",1,4)
     if w*h*ss*ss>16_777_216:fail("paint pixel budget exceeded")
     layers=d["layers"]
     if not isinstance(layers,list) or not 1<=len(layers)<=64 or w*h*len(layers)>64_000_000:fail("invalid paint layer budget")
+    layout=layer_layout(layers)
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     if any(out.iterdir()):fail("paint output directory must be empty")
     merged=Image.new("RGBA",(w,h));root=ET.Element("image",w=str(w),h=str(h),name=d.get("name","Animei artwork"),version="0.0.3")
-    stack=ET.SubElement(root,"stack");data=[]
-    for i,layer in enumerate(layers):
-        im=render_layer(layer,(w,h),ss);name=layer.get("name",f"Layer {i:03d}")
+    stack=ET.SubElement(root,"stack");data=[];rendered={}
+    for i,(layer,(name,visible,clip)) in enumerate(zip(layers,layout)):
+        im=render_layer(layer,(w,h),ss)
+        if clip is not None:
+            # This is a paint-time mask, using the referenced layer's effective
+            # alpha (including any earlier clip). Its visibility is independent.
+            im.putalpha(ImageChops.multiply(im.getchannel("A"),rendered[clip].getchannel("A")))
+        rendered[name]=im
         file=f"layer-{i:03d}.png";im.save(out/file)
-        visible=layer.get("visible",True)
-        if not isinstance(visible,bool):fail("visible must be boolean")
         if visible:merged.alpha_composite(im)
         data.append((name,im,file,visible))
     merged.save(out/"merged.png")

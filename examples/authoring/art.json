@@ -142,7 +142,8 @@
             ]
           ],
           "stroke": "#252946",
-          "width": 6
+          "width": 6,
+          "smoothing": 1
         },
         {
           "type": "brush",
@@ -169,7 +170,80 @@
             ]
           ],
           "stroke": "#252946",
-          "width": 6
+          "width": 6,
+          "smoothing": 1
+        }
+      ]
+    },
+    {
+      "name": "Coat Shade",
+      "clip_to": "Coat",
+      "shapes": [
+        {
+          "type": "path",
+          "fill": "#29496344",
+          "commands": [
+            [
+              "M",
+              313,
+              331
+            ],
+            [
+              "C",
+              351,
+              341,
+              362,
+              419,
+              338,
+              465
+            ],
+            [
+              "L",
+              461,
+              493
+            ],
+            [
+              "L",
+              464,
+              356
+            ],
+            [
+              "L",
+              385,
+              301
+            ],
+            [
+              "Z"
+            ]
+          ]
+        },
+        {
+          "type": "brush",
+          "stroke": "#DAF6EF50",
+          "width": 13,
+          "smoothing": 2,
+          "points": [
+            [
+              110,
+              422,
+              0.05
+            ],
+            [
+              129,
+              372,
+              0.75
+            ],
+            [
+              160,
+              350,
+              0.8
+            ],
+            [
+              190,
+              345,
+              0.05
+            ]
+          ]
         }
       ]
     },
@@ -416,7 +490,8 @@
             ]
           ],
           "stroke": "#252946",
-          "width": 7
+          "width": 7,
+          "smoothing": 1
         },
         {
           "type": "brush",
@@ -443,7 +518,8 @@
             ]
           ],
           "stroke": "#252946",
-          "width": 7
+          "width": 7,
+          "smoothing": 1
         },
         {
           "type": "brush",
@@ -465,7 +541,8 @@
             ]
           ],
           "stroke": "#B56F6A",
-          "width": 5
+          "width": 5,
+          "smoothing": 1
         },
         {
           "type": "path",
@@ -551,7 +628,8 @@
             ]
           ],
           "stroke": "#D17F77",
-          "width": 5
+          "width": 5,
+          "smoothing": 1
         },
         {
           "type": "brush",
@@ -573,7 +651,8 @@
             ]
           ],
           "stroke": "#D17F77",
-          "width": 5
+          "width": 5,
+          "smoothing": 1
         }
       ]
     },
@@ -708,7 +787,8 @@
             ]
           ],
           "stroke": "#ACA7C7",
-          "width": 7
+          "width": 7,
+          "smoothing": 1
         },
         {
           "type": "brush",
@@ -735,7 +815,8 @@
             ]
           ],
           "stroke": "#ACA7C7",
-          "width": 7
+          "width": 7,
+          "smoothing": 1
         },
         {
           "type": "brush",
@@ -757,7 +838,8 @@
             ]
           ],
           "stroke": "#252946",
-          "width": 5
+          "width": 5,
+          "smoothing": 1
         }
       ]
     },
@@ -878,7 +960,8 @@
             ]
           ],
           "stroke": "#D2E7E5",
-          "width": 7
+          "width": 7,
+          "smoothing": 1
         }
       ]
     }

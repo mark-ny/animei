@@ -76,22 +76,83 @@ to validate against the actual assets and atomically write a separate scene JSON
 next to the source. Both work offline. The original scene is unchanged; a
 compiled output can be rebuilt from the base and recipe.
 
+## Plant a foot or hold a hand in scene space
+
+Moving a root under an ordinary IK target moves both the limb and the target.
+Contact recipes bake the local target coordinates that keep the IK endpoint
+at a fixed point in the scene, even while the parent translates, rotates or
+scales. Contacts run after pose phrases and secondary motion. The runtime
+renderer and scene format are unchanged.
+
+Given two existing IK chains with targets `left_ankle` and `right_ankle`,
+a recipe can add:
+
+```json
+{
+  "version": 1,
+  "contacts": [
+    {"target": "left_ankle", "start": 0, "end": 2},
+    {"target": "right_ankle", "start": 0.5, "end": 3.5,
+     "point": [330, 775], "fade_in": 0.25, "fade_out": 0.25}
+  ]
+}
+```
+
+- Every contact names the unique target of a valid two-bone IK chain. The
+  target may not also be an IK bone. Multiple chains may be pinned together,
+  including nested chains; ancestors are solved before descendants.
+- Times are inclusive and must fall on the frame grid (seconds = frame / fps).
+  Omit `point` to capture the authored target's scene position at the start
+  of the pin. Explicit points are scene pixel coordinates, **not** camera or
+  parent coordinates.
+- Optional frame-aligned fades smoothly blend the ordinary target to/from
+  the pin. Fades must leave a nonzero fully pinned interval; omit them when
+  the contact is already established or when a deliberate hard release is
+  intended. Overlapping intervals on the same target are rejected.
+- Contact compilation checks the actual IK endpoint's world position at each
+  fully pinned sample. Unreachable pins fail with the target and frame rather
+  than silently allowing the foot to slide. Move the root closer, revise the
+  anchor, or change the underlying rig; no limb stretching is introduced.
+- The compiler samples only the contact targets' x/y tracks onto frame keys.
+  Outside the pins, those values match the preceding authored curve at every
+  frame. Other channels, assets and camera keys stay unchanged. Between-frame
+  interpolation is linear; rebake from the source scene and recipe when
+  changing fps. The existing 10,000-key bound includes unrelated keys.
+- A contact fixes the endpoint **position**, not the end-effector orientation.
+  To plant an entire foot sole, also author its rotation and artwork pivot
+  appropriately. The compile-time check does not promise collision-free gait,
+  automatic weight transfer, or visual quality.
+
+Run the original neutral robot calibration:
+
+```sh
+python examples/contact_demo.py renders/contact
+python -m anime_engine.acting renders/contact/base.json renders/contact/acting.json --out renders/contact/scene.json
+python -m anime_engine validate renders/contact/scene.json
+python -m anime_engine rigcheck renders/contact/scene.json
+python -m anime_engine render renders/contact/scene.json --out renders/contact/proof.mp4
+```
+
+The four-second scene shifts and crouches over two planted ankles. The floor
+markers and boots stay still while the knees and body move. It demonstrates
+contact constraints, not a finished film or a complete walk-cycle generator.
+
 ## Production workflow
 
 1. Establish the neutral pose and stable silhouette. Use the supplied canonical
    artwork without changing it.
 2. Define the five or six poses needed to tell the story. Add purposeful
    anticipation and follow-through, not blanket oscillation across every limb.
-3. Re-time beats to the recording and move IK targets where hands or feet must
-   contact a fixed object.
+3. Re-time beats to the recording; use IK targets and contact intervals where
+   hands or feet must contact a fixed object.
 4. Preview the held pose, extreme poses and transitions. Render and inspect the
    full clip, checking contact, overlap, eyes, clean mouth cues and framing.
 5. Use the separate authoring recipe for revisions. Keep custom art and audio
    private.
 
 Current limits: this is a timing/pose compiler, not a learned motion model,
-automatic walk generator, independent nonuniform scaling, IK foot-lock solver,
-or automated character-animation quality judge. An original character still
+automatic walk generator, independent nonuniform scaling, foot-orientation
+constraint, or automated character-animation quality judge. An original character still
 needs separately designed artwork, expressive face/pose cels and thoughtful
 staging. Layer constraints and deformation remain the existing v1 engine's
 responsibility.
