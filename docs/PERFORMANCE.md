@@ -628,3 +628,52 @@ preview whose absolute window has 1,656 samples but relative duration
 requires exactly 1,655, a silent gap in a clip mix, a 44.1 kHz master
 recording's absolute pulse placement/padded tail, and immutable source
 frame blending when a review begins halfway through a dissolve.
+
+
+## Lossless RGBA PNG sequence interchange
+
+The standalone PNG sequence command exports a bounded frame range at native
+resolution without video encoding or audio export. It keeps the source
+scene/project render and optional patch cache unchanged, processes one
+output raster at a time, and independently reopens every RGBA PNG before
+publication. Maximum 300 frames, 256 million cumulative rendered pixels,
+256 MiB PNG/index output, 1 MiB manifest. The bounded PNG sink rejects a
+write before overflowing the byte budget, including during compression.
+The temporary RGBA hashing buffer is bounded by a single output frame
+(max 3840×3840 RGBA ≈56.25 MiB), with underlying scene transforms, source
+assets, cache and Pillow allocations subject to existing engine bounds.
+There is no whole-sequence pixel buffer. The separate verify command
+streams the same files and compares their exact RGBA hashes with independently
+rendered source frames. Data and mapping verification is stricter than
+the lossy MP4 structural checks.
+
+Native-HD reproducible proof on original transparent vector-style art:
+
+```sh
+python examples/rgba_sequence_demo.py renders/rgba-proof
+python -m anime_engine.png_sequence export renders/rgba-proof/wide/scene.json --scope scene --start 4 --end 10 --out renders/rgba-proof/scene-png --cache-mib 16
+python -m anime_engine.png_sequence verify renders/rgba-proof/wide/scene.json --scope scene --start 4 --end 10 --out renders/rgba-proof/scene-png --cache-mib 16
+python -m anime_engine.png_sequence export renders/rgba-proof/project.json --scope project --start 8 --end 14 --out renders/rgba-proof/project-png --cache-mib 16
+python -m anime_engine.png_sequence verify renders/rgba-proof/project.json --scope project --start 8 --end 14 --out renders/rgba-proof/project-png --cache-mib 16
+```
+
+Both 1080×1920 12 FPS ranges produced 6/6 independently decoded RGBA PNGs
+with exact pixel hashes and nonopaque pixels in all six frames. Scene PNGs
+totaled 678,485 bytes (680,984 with index); multi-shot project PNGs
+1,342,371 bytes (1,345,349 with index). The first scene frame contained
+1,800,215 fully transparent, 30,185 intermediate-alpha and 243,200 fully
+opaque pixels; first project overlap frame contained 1,455,371 / 375,643 /
+242,586 respectively. Three frames from each sequence were independently
+composited over navy, cream and teal backgrounds and matched source-frame
+composites byte-for-byte. A visual review confirmed transparent scene
+edges and a semi-transparent shadow; project overlaps retained the existing
+two-view straight-channel dissolve (visible ghosting, not a new alpha-
+correct compositing transition). No claim about real-time performance or
+an external editor's alpha handling is made.
+
+Regression coverage verifies the explicit omit-canvas option with opaque
+and transparent layers, exact encoded/reopened RGBA pixels and original
+project source/dissolve maps, explicit video-only audio metadata, output
+byte/pixel/frame budgets, exclusive directory publication even if a target
+appears unexpectedly, and rejection of symlink paths, extra files,
+tampered index mappings and changed PNG pixels.

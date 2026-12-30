@@ -646,3 +646,86 @@ diagnostic enter the recognized rig. It is a synthetic voice and neutral
 character calibration, not evidence of professional human-voice accuracy.
 The optional real-recognizer test can be run with the trusted executable
 path explicitly set as `ANIMEI_RHUBARB_TEST_BINARY`; otherwise it is skipped.
+
+## Anchor performance cues to dialogue sample boundaries
+
+Dialogue acting should follow phrasing, not an unrelated animation loop.
+An artist can register named phrase windows in the original PCM WAV's
+sample coordinates and anchor existing performance cues to a phrase start,
+midpoint or end. Eye anticipation, pose arrival and release then move
+together when an annotated phrase window changes. This is independently
+authored timing, **not automatic word alignment or emotion detection**.
+
+Within the existing `performance` object, add a `dialogue` grid and
+use `anchor` in place of a cue's absolute `frame`:
+
+```json
+{
+  "dialogue": {
+    "sample_rate": 48000, "samples": 294000,
+    "audio_sha256": "<SHA256 of the exact registered PCM WAV>",
+    "phrases": [
+      {"id":"notice","start_sample":26400,"end_sample":93120}
+    ]
+  },
+  "states": {
+    "eye_l":{"left":"sprites/eye-left.png","center":"sprites/eye-center.png"}
+  },
+  "cues": [
+    {"anchor":{"phrase":"notice","edge":"start","offset_frames":-5},
+     "cels":{"eye_l":{"state":"left"}}},
+    {"anchor":{"phrase":"notice","edge":"start","offset_frames":4},
+     "pose":"notice","blend_frames":9},
+    {"anchor":{"phrase":"notice","edge":"end","offset_frames":6},
+     "cels":{"eye_l":{"state":"center"}}}
+  ]
+}
+```
+
+- The grid is the entire source WAV sample count and rate, including
+  pauses; each phrase is an ordered, nonempty, nonoverlapping half-open
+  sample interval with a unique name. Sample coordinates are measured
+  from shot time zero; the recording must fit within the shot.
+- The file compiler validates actual PCM WAV rate, sample count, sample
+  bytes and SHA256 against the scene's registered local audio. A replaced,
+  reordered or edited recording (even if its length is unchanged) fails
+  until the artist updates the annotation and explicitly binds it to
+  the new recording. The pure dictionary-only compiler validates the
+  grid/anchors but has no filesystem evidence of the WAV.
+- Start, mid and end resolve using exact rational arithmetic to nearest
+  frame, with half-frame ties rounded later. Optional signed frame
+  offsets (±120) provide early gaze, delayed buttoned expression, pose
+  hold and release. Use the same normal pose blend and independent cel
+  offsets as other performance cues. Absolute frame cues may coexist
+  in one strictly increasing schedule; resolved collisions, invalid
+  anchors and out-of-shot timings fail rather than quietly changing the
+  performance.
+- Editing an artist's phrase window retimes its attached performance
+  cues, but never changes the source audio, mouth cue timings, unrelated
+  tracks or existing authored pose/track protections. If the recording
+  itself changes, rerun actual recognition separately and review the
+  resulting lip cues. Lip timing and dialogue acting remain independent.
+- Limits: up to 500 phrases and the existing 999 performance cue, 100
+  layer, 1,000 cel track, and 300-second scene limits. If a phrase end
+  rounds to the final shot instant, offset its cue earlier so it appears
+  in a rendered frame. This is not a multi-speaker audio mixer or
+  automatic gesture generator.
+
+Local original synthetic dialogue demonstration (trusted Rhubarb binary
+must be supplied explicitly, FFmpeg flite required):
+
+```sh
+PYTHONPATH=. python examples/dialogue_acting_demo.py renders/dialogue \
+    --rhubarb /path/to/installed/rhubarb
+python -m anime_engine render renders/dialogue/dialogue-scene.json \
+    --out renders/dialogue/dialogue.mp4
+```
+
+The original short utterances “Wait. Look at the light.”, “It moves with
+us.” and “Now, try again.” have separately synthesized/placed phrase
+windows and pauses. Actual local Rhubarb supplies mouth cues; artist
+anchors direct pupil gaze ahead of a head turn, eyebrows and whole-bust
+lean, pause blinks, a reflective look and a quiet return. The artwork
+is an original stylized bust calibration; it has limited flat cel
+poses, no human voice-over, and no claims of phonetic accuracy or
+professional actor-quality performance.

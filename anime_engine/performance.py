@@ -1,6 +1,7 @@
 """Expand coordinated, frame-anchored face/body performance cues."""
 
 from .core import EASINGS, fail, integer
+from .dialogue import dialogue_grid, anchor_frame
 
 
 def expand_performance(performance, layers, fps, frames):
@@ -10,8 +11,10 @@ def expand_performance(performance, layers, fps, frames):
     independently anticipate or delay facial drawings relative to that beat.
     This does not generate art, infer speech, or override mouth cue tracks.
     """
-    if not isinstance(performance, dict) or set(performance) != {"states", "cues"}:
-        fail("performance requires states and cues")
+    if (not isinstance(performance, dict) or not {"states", "cues"} <= performance.keys()
+            or set(performance)-{"states","cues","dialogue"}):
+        fail("performance requires states and cues, optional dialogue")
+    grid = dialogue_grid(performance["dialogue"], fps, frames) if "dialogue" in performance else None
     groups = performance["states"]
     if not isinstance(groups, dict) or not 1 <= len(groups) <= 100:
         fail("performance states needs 1-100 separate static layers")
@@ -32,9 +35,14 @@ def expand_performance(performance, layers, fps, frames):
     changes = {name: {} for name in groups}
     last = -1
     for cue in events:
-        if not isinstance(cue, dict) or set(cue) - {"frame", "pose", "blend_frames", "ease", "cels"}:
-            fail("performance cue expects frame, optional pose/blend_frames/ease and cels")
-        frame = integer(cue.get("frame"), "performance cue frame", 0, frames - 1)
+        if not isinstance(cue, dict) or set(cue) - {"frame", "anchor", "pose", "blend_frames", "ease", "cels"}:
+            fail("performance cue expects frame or dialogue anchor, optional pose/blend_frames/ease and cels")
+        if "anchor" in cue:
+            if grid is None or "frame" in cue:
+                fail("dialogue anchor requires dialogue metadata and no absolute frame")
+            frame = anchor_frame(cue["anchor"], grid, fps, frames)
+        else:
+            frame = integer(cue.get("frame"), "performance cue frame", 0, frames - 1)
         if frame <= last:
             fail("performance cue frames must increase strictly")
         last = frame

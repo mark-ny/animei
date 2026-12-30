@@ -1,0 +1,318 @@
+"""Lossless, bounded local RGBA frame-range interchange for compositors."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+from PIL import Image
+
+from .core import Scene, fail, integer, read_json, local_file
+from .timeline import Project, _stamp
+from .project_bundle import _rename_noreplace, _open_contained
+from .project_history import _canonical, _unique_object
+from .rendering import make_cache
+
+FORMAT = "animei-rgba-sequence-1"
+MANIFEST = "sequence.json"
+MAX_FRAMES = 300
+MAX_PIXELS = 256_000_000
+MAX_BYTES = 256 * 1024 * 1024
+MAX_INDEX_BYTES = 1024 * 1024
+CHUNK = 1024 * 1024
+
+
+def _canonical_existing(path, *, directory=False):
+    path = Path(path).absolute()
+    if path != path.resolve(strict=True) or path.is_symlink():
+        fail("sequence requires a canonical local path with no symlink aliases or traversal")
+    if directory:
+        if not path.is_dir():
+            fail("sequence requires an existing directory")
+    elif not path.is_file() or path.suffix.lower() != ".json":
+        fail("sequence requires an existing local source JSON")
+    return path
+
+
+def _new_directory(path):
+    path = Path(path).absolute()
+    parent = _canonical_existing(path.parent, directory=True)
+    target = parent / path.name
+    if path.name in ("", ".", "..") or target.exists() or target.is_symlink():
+        fail("sequence requires a fresh output directory")
+    return target
+
+
+def _frame_file(index):
+    return f"frame_{index:06d}.png"
+
+
+class _CappedWriter:
+    """Pillow file-like sink that refuses writes before exceeding the cap."""
+    def __init__(self, stream, limit):
+        self.stream = stream
+        self.limit = limit
+        self.count = 0
+
+    def write(self, data):
+        if self.count + len(data) > self.limit:
+            fail("PNG sequence exceeds output byte budget")
+        n = self.stream.write(data)
+        if n != len(data):
+            fail("PNG sequence could not write complete frame")
+        self.count += n
+        return n
+
+    def flush(self):
+        self.stream.flush()
+
+    def tell(self):
+        return self.count
+
+
+def _rgba_hash(frame):
+    if frame.mode != "RGBA":
+        fail("sequence source must render actual RGBA pixels")
+    return hashlib.sha256(frame.tobytes()).hexdigest()
+
+
+def _decoded_png(root, name, size, remaining):
+    with _open_contained(root, name) as stream:
+        stat = os.fstat(stream.fileno())
+        count = stat.st_size
+        if not 0 < count <= remaining:
+            fail("PNG sequence exceeds output byte budget or has an empty frame")
+        # Validate dimensions before decoding arbitrary local input.
+        with Image.open(stream) as image:
+            if (image.format != "PNG" or image.mode != "RGBA" or image.size != size or
+                    getattr(image, "n_frames", 1) != 1):
+                fail("expected one exact-size RGBA PNG frame")
+            image.load()
+            pixel_hash = _rgba_hash(image)
+            alpha = list(image.getextrema()[3])
+        stream.seek(0)
+        digest = hashlib.sha256()
+        remaining_bytes = count
+        while remaining_bytes:
+            data = stream.read(min(CHUNK, remaining_bytes))
+            if not data:
+                fail("sequence PNG shrank during verification")
+            digest.update(data)
+            remaining_bytes -= len(data)
+        if stream.read(1):
+            fail("sequence PNG grew during verification")
+        after = os.fstat(stream.fileno())
+        if (stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns) != (
+                after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
+            fail("sequence PNG changed during verification")
+    return {"bytes": count, "png_sha256": digest.hexdigest(),
+            "rgba_sha256": pixel_hash, "alpha_extrema": alpha}
+
+
+class SequenceSource:
+    """Read-only source view carrying an explicit half-open frame range."""
+    def __init__(self, source, scope, start, end, transparent_canvas=False):
+        self.path = _canonical_existing(source)
+        before = _stamp(self.path)
+        if scope not in ("scene", "project"):
+            fail("sequence scope must be scene or project")
+        if type(transparent_canvas) is not bool:
+            fail("transparent-canvas must be a boolean")
+        if transparent_canvas and scope != "scene":
+            fail("transparent-canvas is scene-only; project export preserves authored RGBA")
+        self.scope = scope
+        self.transparent_canvas = bool(transparent_canvas)
+        self.source = Scene(self.path) if scope == "scene" else Project(self.path)
+        if _stamp(self.path) != before:
+            fail("sequence source changed during validation")
+        self.stamps = {self.path: before}
+        if scope == "scene":
+            # Scene assets are already decoded; remember the validated local
+            # files/cues without loading another raster set.
+            dependencies = set(self.source.assets)
+            for layer in read_json(self.path)["layers"]:
+                if "mouths" in layer:
+                    dependencies.add(local_file(self.source.root, layer["cues"]))
+            self.stamps.update({path: _stamp(path) for path in dependencies})
+            if self.source.audio is not None:
+                self.stamps[self.source.audio] = _stamp(self.source.audio)
+        else:
+            for dependencies in self.source._source_stamps.values():
+                for path, stamp in dependencies.items():
+                    if path in self.stamps and self.stamps[path] != stamp:
+                        fail("sequence source changed during validation")
+                    self.stamps[path] = stamp
+            self.stamps.update(self.source.audio_dependency_stamps())
+        self.start = integer(start, "sequence start", 0, self.source.frames - 1)
+        self.end = integer(end, "sequence end", self.start + 1, self.source.frames)
+        self.frames = self.end - self.start
+        self.size = self.source.size
+        self.fps = self.source.fps
+        if self.frames > MAX_FRAMES or self.frames * self.size[0] * self.size[1] > MAX_PIXELS:
+            fail("PNG sequence exceeds 300 frames or 256-million rendered pixel budget")
+
+    def check_unchanged(self):
+        if any(_stamp(path) != stamp for path, stamp in self.stamps.items()):
+            fail("sequence source changed during export; reopen project")
+
+    def header(self):
+        return {"format": FORMAT, "source_scope": self.scope, "source": self.path.name,
+                "size": list(self.size), "fps": self.fps,
+                "range": {"start": self.start, "end": self.end},
+                "frame_count": self.frames, "duration": self.frames / self.fps,
+                "pixel_format": "RGBA8", "alpha_mode": "straight",
+                "background_mode": "transparent_canvas" if self.transparent_canvas else "authored",
+                "audio_exported": False, "source_audio_present": bool(self.source.audio)}
+
+    def frame(self, index, cache):
+        absolute = self.start + index
+        if self.scope == "scene":
+            return self.source.frame(absolute, transparent=self.transparent_canvas, patch_cache=cache)
+        return self.source.frame(absolute, patch_cache=cache)
+
+    def mapping(self, index):
+        absolute = self.start + index
+        if self.scope == "scene":
+            sources = [{"scene": self.path.name, "source_frame": absolute, "weight": "1"}]
+        else:
+            sources = [{"shot_id": shot.id, "scene": shot.scene,
+                        "source_frame": frame, "weight": str(weight)}
+                       for shot, frame, weight in self.source.frame_sources(absolute)]
+        return {"file": _frame_file(index), "index": index,
+                "timeline_frame": absolute, "time": {"numerator": index, "denominator": self.fps},
+                "sources": sources}
+
+
+def _write_png(frame, path, remaining):
+    with path.open("xb") as stream:
+        writer = _CappedWriter(stream, remaining)
+        frame.save(writer, format="PNG", compress_level=3)
+        stream.flush()
+        os.fsync(stream.fileno())
+    return writer.count
+
+
+def export_sequence(source, output, *, scope, start, end, transparent_canvas=False, cache_mib=0):
+    target = _new_directory(output)
+    view = SequenceSource(source, scope, start, end, transparent_canvas)
+    cache = make_cache(cache_mib)
+    rows = []
+    total = 0
+    parent_id = (target.parent.stat().st_dev, target.parent.stat().st_ino)
+    with tempfile.TemporaryDirectory(dir=target.parent,prefix=".pngseq-") as staging:
+        stage = Path(staging) / "sequence"
+        stage.mkdir(mode=0o700)
+        for index in range(view.frames):
+            frame = view.frame(index, cache)
+            expected_hash = _rgba_hash(frame)
+            expected_alpha = list(frame.getextrema()[3])
+            row = view.mapping(index)
+            count = _write_png(frame, stage / row["file"], MAX_BYTES - total)
+            del frame
+            decoded = _decoded_png(stage, row["file"], view.size, MAX_BYTES-total)
+            if (decoded["rgba_sha256"] != expected_hash or
+                    decoded["alpha_extrema"] != expected_alpha or decoded["bytes"] != count):
+                fail("decoded PNG differs from source RGBA frame")
+            rows.append({**row, **decoded})
+            total += count
+        manifest = {**view.header(), "frames": rows, "png_bytes": total}
+        payload = _canonical(manifest)
+        if len(payload) > MAX_INDEX_BYTES or total + len(payload) > MAX_BYTES:
+            fail("PNG sequence index exceeds output byte budget")
+        with (stage / MANIFEST).open("xb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        view.check_unchanged()
+        parent = target.parent.stat()
+        if (parent.st_dev, parent.st_ino) != parent_id or target.parent.resolve() != target.parent:
+            fail("sequence output parent changed; retry")
+        _rename_noreplace(stage, target)
+    return {"output": str(target), "manifest": str(target / MANIFEST),
+            **view.header(), "decoded_frames": view.frames,
+            "png_bytes": total, "sequence_bytes": total + len(payload),
+            "transparent_frames": sum(row["alpha_extrema"][0] < 255 for row in rows)}
+
+
+def _read_index(root):
+    with _open_contained(root, MANIFEST) as stream:
+        payload = stream.read(MAX_INDEX_BYTES + 1)
+        if len(payload) > MAX_INDEX_BYTES:
+            fail("PNG sequence index exceeds 1 MiB")
+    try:
+        manifest = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_object,
+                              parse_constant=lambda value: fail("invalid sequence index scalar"))
+    except RecursionError as exc:
+        raise ValueError("PNG sequence index nested too deeply") from exc
+    return manifest, len(payload)
+
+
+def verify_sequence(source, output, *, scope, start, end, transparent_canvas=False, cache_mib=0):
+    root = _canonical_existing(output, directory=True)
+    view = SequenceSource(source, scope, start, end, transparent_canvas)
+    stored, index_size = _read_index(root)
+    header = view.header()
+    if (not isinstance(stored, dict) or set(stored) != set(header) | {"frames", "png_bytes"} or
+            _canonical({key: stored[key] for key in header}) != _canonical(header) or
+            not isinstance(stored["frames"], list) or len(stored["frames"]) != view.frames):
+        fail("sequence index does not match the requested source/range")
+    expected = {MANIFEST} | {_frame_file(i) for i in range(view.frames)}
+    for member in root.iterdir():
+        if member.name not in expected:
+            fail("sequence directory has unexpected or missing members")
+        expected.remove(member.name)
+    if expected:
+        fail("sequence directory has unexpected or missing members")
+    cache = make_cache(cache_mib)
+    total = 0
+    transparent = 0
+    for index in range(view.frames):
+        row = view.mapping(index)
+        decoded = _decoded_png(root, row["file"], view.size, MAX_BYTES-index_size-total)
+        fresh = view.frame(index, cache)
+        if (_rgba_hash(fresh) != decoded["rgba_sha256"] or
+                list(fresh.getextrema()[3]) != decoded["alpha_extrema"]):
+            fail("sequence PNG differs from source RGBA frame")
+        del fresh
+        if _canonical(stored["frames"][index]) != _canonical({**row, **decoded}):
+            fail("sequence frame record differs from decoded PNG/source mapping")
+        total += decoded["bytes"]
+        transparent += decoded["alpha_extrema"][0] < 255
+    if type(stored["png_bytes"]) is not int or total != stored["png_bytes"]:
+        fail("sequence byte count mismatch")
+    view.check_unchanged()
+    return {"valid": True, "output": str(root), **header, "decoded_frames": view.frames,
+            "png_bytes": total, "sequence_bytes": total+index_size,
+            "transparent_frames": transparent}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("export","verify"):
+        p = commands.add_parser(name)
+        p.add_argument("source")
+        p.add_argument("--scope", choices=("scene","project"), required=True)
+        p.add_argument("--start", type=int, required=True)
+        p.add_argument("--end", type=int, required=True)
+        p.add_argument("--out", required=True)
+        p.add_argument("--transparent-canvas", action="store_true")
+        p.add_argument("--cache-mib", type=int, default=0)
+    args = parser.parse_args(argv)
+    try:
+        action = export_sequence if args.command == "export" else verify_sequence
+        result = action(args.source,args.out,scope=args.scope,start=args.start,end=args.end,
+                        transparent_canvas=args.transparent_canvas,cache_mib=args.cache_mib)
+        print(json.dumps(result,indent=2))
+        return 0
+    except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError, EOFError) as exc:
+        print(f"animei png-sequence: {exc}",file=sys.stderr)
+        return 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

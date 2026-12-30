@@ -236,6 +236,9 @@ def compile_file(scene_path, recipe_path, output_path):
     original = Scene(scene_path)
     recipe = read_json(recipe_path)
     data = compile_acting(read_json(scene_path), recipe)
+    if "dialogue" in recipe.get("performance", {}):
+        from .dialogue import verify_dialogue_audio
+        verify_dialogue_audio(original.audio, recipe["performance"]["dialogue"])
     source_sizes = {name: original.ids[name]["asset"].size
                     for name in recipe.get("performance", {}).get("states", {})}
     del original

@@ -304,6 +304,81 @@ and the original audio window is [40,000,124,000) samples. Source artwork
 and both clip recordings in the benchmark are neutral original calibration
 assets, not third-party media.
 
+## Lossless RGBA sequence interchange (video-only)
+
+Export an exact half-open frame range as individual 8-bit RGBA PNG files
+and a `sequence.json` timeline map for a compositor or external editor.
+Use a fresh output directory (Linux atomic no-replace directory publication):
+
+```sh
+python -m anime_engine.png_sequence export scene.json --scope scene --start 4 --end 10 --out character-png
+python -m anime_engine.png_sequence verify scene.json --scope scene --start 4 --end 10 --out character-png
+python -m anime_engine.png_sequence export project.json --scope project --start 8 --end 14 --out shots-png --cache-mib 16
+python -m anime_engine.png_sequence verify project.json --scope project --start 8 --end 14 --out shots-png
+```
+
+`scene` scope uses original source scene frame indices; `project` scope
+uses final project frame indices, including the original trims, hard cuts,
+and both contributors' unchanged dissolve weights. Each file retains
+the source resolution and complete layer order, rig/camera transforms,
+and actual authored RGBA channels. PNG is lossless and alpha is straight
+(unassociated). There is no alpha estimation, segmentation, chroma key,
+color re-render or synthetic background removal.
+
+By default authored background color and raster layers are preserved.
+For a **scene** with a separate canvas fill and otherwise transparent
+layers, explicitly add `--transparent-canvas` to export/verify to omit only
+the canvas fill via the engine's existing transparent-scene renderer.
+Any opaque raster layer remains opaque. A project export preserves the
+authored scene backgrounds; use scenes with transparent canvas color
+(e.g. `"#00000000"`) and appropriately transparent artwork. A fully opaque
+frame is still an RGBA PNG with alpha 255 everywhere; the report tells
+you how many frames actually contain nonopaque pixels.
+
+Project dissolve PNGs reproduce the existing renderer's straight-channel
+RGBA interpolation exactly. They are not a new premultiplied-alpha-aware
+crossfade. Overlapping transparent character images may show the original
+mixed/ghosted appearance; for a different alpha-compositing transition,
+export the separate scene sequences and perform that transition in your
+compositor rather than expecting the PNG exporter to change source pixels.
+
+The manifest includes ordered `frame_000000.png`, `frame_000001.png`, ...
+names, exact FPS, canvas size, half-open source range, relative frame time
+as an integer numerator/denominator, absolute timeline frame, source
+scene/shot mappings and exact rational weights. Per-frame raw RGBA SHA-256,
+PNG file SHA-256, byte length and alpha min/max are recorded. Every saved
+file is reopened and checked against the rendered RGBA before publication.
+The independent verify command regenerates the requested source frames and
+detects missing, changed, extra, mislabeled or symlinked files; it does not
+trust filenames in a supplied sequence manifest. Use the exact same scope,
+range and canvas flag for verification.
+
+This is a **video-only** interchange. PNG files do not carry timeline audio;
+`source_audio_present` indicates a source had audio and
+`audio_exported: false` is explicit. For timed audiovisual review, use the
+existing `anime_engine.preview` MP4 range export. No automatic WAV sidecar
+or audio mixing operation is performed by this command.
+
+Bounds: at most 300 frames, 256 million cumulative rendered pixels,
+256 MiB total staged PNG/index bytes and a 1 MiB sequence index. Frames
+are rendered/encoded/reopened sequentially, not held as a full sequence
+in memory. Existing source-scene/cumulative project pixels and optional
+patch-cache bounds still apply. Noncanonical paths/symlink aliases to the
+source or target directory are rejected; source assets retain the engine's
+local-contained path validation. Output is staged in a private sibling
+directory and published by exclusive atomic rename only after complete
+verification; existing output is never overwritten. Source modification
+guards detect ordinary concurrent changes, not malicious edits with
+forged filesystem metadata.
+
+Original native-HD transparent proof:
+
+```sh
+python examples/rgba_sequence_demo.py renders/rgba-proof
+python -m anime_engine.png_sequence export renders/rgba-proof/wide/scene.json --scope scene --start 4 --end 10 --out renders/rgba-proof/scene-png
+python -m anime_engine.png_sequence export renders/rgba-proof/project.json --scope project --start 8 --end 14 --out renders/rgba-proof/project-png
+```
+
 ## Deliberate bounds and limitations
 
 - One version-1 local manifest, at most 1 MiB, 1–100 shots. IDs are unique

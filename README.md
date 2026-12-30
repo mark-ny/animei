@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.12.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.13.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.13: dialogue-anchored acting, pose libraries and transparent export
+
+- Anchor authored gaze, expression and body performance beats to named sample-exact intervals of a verified local dialogue WAV. The local Rhubarb demonstration preserves existing mouth selections and synchronized audio; timing annotations are artist-provided, not inferred human-speech alignment. See `docs/ACTING.md`.
+- Maintain a reusable registered pose atlas with stable character layer identities, locked art, declared landmarks and per-pose depth order. Review a model sheet and compile editable held poses as exposure tracks. See `docs/POSE_ATLAS.md`.
+- Export and independently verify bounded frame ranges as lossless RGBA PNG sequences with source frame/shot timing and authored alpha. Opaque source artwork remains opaque. These are video-only compositor assets; use the range preview for audio. See `docs/TIMELINE.md` and `docs/PERFORMANCE.md`.
 
 ## Version 0.12: artist-reviewed lip sync, cel registration and range previews
 
