@@ -1358,3 +1358,26 @@ and known script motivate this choice; exact phoneme alignment and human
 recognition accuracy are not established. Fully contained inserted
 zero-PCM intervals are independently checked for rest. The master stays
 unchanged by all visual editing.
+
+### Silent decision acting: eyes lead, body follows
+
+`examples/explorer_map_decision_demo.py` uses the refined original
+portrait fixture and *artist-drawn downward gaze*, pressed/thoughtful/
+resolved mouth expressions, asymmetric brows, and a more explicit
+pointing hand. The change is a silent reaction study, not a dialogue or
+lip-sync claim. The gaze changes first; the head tilt follows; a small
+torso rotation and vertical movement follow the head. A held worried
+look and blink create anticipation before the articulated hand reaches
+the map. The exact fingertip is then locked to the map mark for the
+recognition beat, with the other hand carrying the map throughout.
+A synchronized map glow and changed brow/mouth register understanding.
+The gaze lifts, the head and torso recover, and a blink conceals the
+independently drawn near-frontal head transition. The open-hand gesture
+resolves and settles while a bounded camera push retains both face
+and map.
+
+This is artist-authored pose timing and registered cels, not automatic
+emotion inference or an anatomical/physics simulation. Mouth drawings
+are silent expressions; no audio is created or implied. The previous
+dialogue portrait is useful for before/after visual craft comparison
+but is a distinct performance, not an identical-timing A/B test.

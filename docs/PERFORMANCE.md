@@ -1170,12 +1170,14 @@ RAM, and no speedup is asserted.
 The renderer's rigid affine path already uses a tight **output** patch, but
 Pillow's RGBA bicubic transform first converts the **entire input sprite**
 to premultiplied RGBa. Native registered character art often occupies only a
-small part of a full-canvas source. With `ANIMEI_AFFINE_WINDOW=1`, the uncached
-rigid path may first crop away a fully transparent right/bottom suffix of that
+small part of a full-canvas source. With `ANIMEI_AFFINE_WINDOW=1`, the rigid
+path may first crop away a fully transparent right/bottom suffix of that
 input, retaining the source origin at (0,0) and a four-pixel transparent apron.
 The crop applies only when the retained input area is at most half the original,
-so the additional crop copy is bounded. Each crop is transient: no source asset
-is modified, discarded, or retained as a second persistent backing.
+so the additional crop copy is bounded. Each uncached crop is transient;
+when an explicit raster cache is also enabled, its premultiplied source
+window may be retained in that existing shared byte budget instead of a
+full-source premultiplied image. No original source asset is modified or discarded.
 
 This is not a general alpha-bounds crop or a change to registration. Left and
 top source boundaries, all affine coefficients, output patch size, opacity,
@@ -1186,17 +1188,20 @@ merely very low opacity; after Pillow's premultiplication all four channels
 are zero even when the artwork contains hidden nonzero RGB. A four-pixel
 zero apron preserves bicubic neighbor sampling, clamping at a shortened
 source boundary and outside transparent fill. No floating-origin subtraction
-is introduced. Meshes, opaque/nearly-full input images, and the existing
-explicit raster cache path stay on their original implementation.
+is introduced. Meshes and opaque/nearly-full input images stay on their
+original implementation. Cached windows use the same zero-origin rule,
+including exact integer crops and bicubic sampling.
 
 Default/unset or `ANIMEI_AFFINE_WINDOW=0` preserves the legacy rendering path.
-Mode `1` is opt-in; invalid values are rejected during scene load. Use it with
-the default cache disabled (an explicit positive `--cache-mib` takes
-precedence and retains the legacy cache implementation):
+Mode `1` is opt-in; invalid values are rejected during scene load. Use it
+with the default cache disabled, or explicitly opt into both the affine
+window and a positive `--cache-mib`. The latter uses a smaller cacheable
+source texture when eligible; default mode `0` retains the full-source cache:
 
 ```sh
 ANIMEI_AFFINE_WINDOW=1 python -m anime_engine render-project project.json --out project.mp4
 ANIMEI_AFFINE_WINDOW=1 python -m anime_engine render scene.json --out shot.mp4
+ANIMEI_AFFINE_WINDOW=1 python -m anime_engine render-project project.json --out cached.mp4 --cache-mib 64
 ```
 
 Reproduce a native project parity and timing comparison in fresh alternating
@@ -1338,3 +1343,114 @@ The final export took 317.15 s versus the prior baseline export's 182.34 s
 under different shared concurrent workloads. No full-project speed or
 memory reduction is claimed. Exact decode and reviewed contact sheet are
 technical proof, not human artistic approval of a final production.
+
+## Combined affine-window and bounded raster cache
+
+Explicitly enabling both `ANIMEI_AFFINE_WINDOW=1` and a positive
+`--cache-mib` now allows the existing source cache to retain an eligible
+zero-origin premultiplied **window** instead of the full-canvas premultiplied
+source. The original immutable registered RGBA art remains loaded. The
+window uses the same alpha-zero tail, four-pixel apron, half-area threshold,
+unchanged affine coefficients and unchanged output patch as the uncached
+opt-in. Pure integer crops also retain the original zero-fill and
+premultiply/unpremultiply behavior.
+
+The current bound Scene owns source identities and exact alpha bounding boxes.
+A window entry is keyed by source identity and its exact crop box; ordinary
+full-source entries keep their original key. Existing Scene changes clear
+source and patch entries and opacity metadata, and a project reopening or
+source reload uses the existing validated dependency checks. Direct unbound
+cache callers, assets outside the bound Scene, mode unset/`0`, unsuitable
+alpha bounds or opaque/full images use the existing full-source path.
+Ordinary default cache admission, eviction and patch key semantics are
+unchanged. No new option silently enables a cache.
+
+The shared pixel ledger counts actual retained RGBA/RGBa raster width ×
+height × four bytes for both source and patch entries, so a smaller retained
+source window consumes only its actual bytes of the same configured cache.
+Counters now include `source_window_hits`, `source_window_conversions`,
+`source_pixels_converted` (actual source conversion input pixels on misses)
+and `source_pixels_avoided` (full minus window input pixels for conversions
+that used the window). Cache hits do not perform a conversion and are not
+counted as avoided pixels again. A hit or smaller conversion is not a
+guarantee of less total process RAM, and cache mode still retains the
+original registered source canvases and has transient raster allocations.
+
+Reproduce a comparison on the same project using fresh processes and an
+explicit cache budget:
+
+```sh
+ANIMEI_AFFINE_WINDOW=0 PYTHONPATH=. python examples/benchmark_affine_window.py project.json --frames 10 11 12 13 14 15 16 17 52 53 54 55 56 57 58 59 --cache-mib 64
+ANIMEI_AFFINE_WINDOW=1 PYTHONPATH=. python examples/benchmark_affine_window.py project.json --frames 10 11 12 13 14 15 16 17 52 53 54 55 56 57 58 59 --cache-mib 64
+```
+
+Compare the same source bytes, frame hashes, cache budget and Pillow
+version. The original native registered dialogue project, sampled at those
+16 frames across the two shots, produced exact RGBA aggregate hash
+`84348f85bb093443bb9e5e17853406edb9eefed7e2bb7449b8962334d5e62b90`
+with the legacy uncached/cache paths and the combined opt-in.
+
+At 64 MiB, the legacy source cache had 200 misses/0 hits and 190 evictions.
+The combined opt-in had 33 source misses/155 hits (74 window hits), 1
+eviction and 18 exact patch hits. Actual converted input pixels fell from
+317,846,400 to 32,068,318; the latter includes 14,133,482 source input
+pixels avoided specifically by window conversions, while repeated cache
+and patch hits account for the additional avoided conversion work.
+The measured peak retained pixels were 67,020,000 versus 65,965,220 bytes,
+both inside the same 67,108,864-byte cache budget. At 16 MiB the sample
+still thrashed (200 misses/0 hits, 208 evictions); window conversion
+input nonetheless fell from 317,846,400 to 205,265,778 pixels. This is why
+the benefit depends strongly on the actual scene and cache budget. An
+artist on a memory-constrained machine should start uncached, compare a
+representative range and inspect measured RAM rather than assume either
+cache setting is universally faster or lighter.
+
+Repeated alternating fresh-process runs of that 16-frame sample retained
+these exact cache counters and RGBA hashes. At 64 MiB, legacy wall times
+were 22.927 / 32.540 / 24.800 s versus opt-in 22.335 / 24.931 /
+21.726 s, observed median 24.800 versus 22.335 s; CPU median 25.194
+versus 22.553 s. Observed Python RSS median was 294.004 versus
+269.551 MiB at the same cache budget. The uncached sample was lower
+at 230.480 MiB. At 16 MiB, the repeated wall times were mixed
+(37.445 / 45.500 s legacy, 30.654 / 51.364 s opt-in), and median
+RSS was almost the same. Shared-load timing and the particular source
+working set make these workload-specific observations, not a universal
+speed or RAM claim. The cache counters and conversion pixel reductions
+are exact.
+
+The newly authored native decision portrait (1080×1920, 24 fps) was
+also sampled at source frames 54–61 after its art revision was frozen.
+Uncached, legacy 64 MiB cache and opt-in 64 MiB cache all matched
+aggregate raw SHA-256
+`049f5d9f420741eba7a4037b68aa3dbc520f888b61fd7514b95b72290db4cc1b`.
+At the same cache budget, source misses/hits changed from 96/0 to 12/72,
+evictions 97 to zero, patch hits zero to 18, and converted input pixels
+150,628,800 to 11,821,173 (92.15% fewer). Retained byte peaks were
+67,020,000 versus 57,558,492. One same-scene observation had 15.868
+versus 6.736 s wall time, with process RSS 293.723 versus 278.078 MiB;
+uncached RSS was 237.680 MiB. Treat this individual timing only as
+supporting evidence, not a relative speed guarantee. A real native
+four-frame range preview [54,58) using the opt-in cache independently
+decoded all four frames at 1080×1920, 24 fps.
+
+The entire original two-shot 108-frame dialogue project was then rendered
+as raw RGBA in separate legacy-uncached and opt-in-64-MiB-cache processes.
+All per-frame hashes and the full aggregate matched exactly:
+`b2c225b7ca68879d853ca2de4a0ac0b658a8a2306222e2a57b30fef016909abc`.
+Full raw wall times were 212.066 versus 171.540 s and Python peak RSS
+231.098 versus 274.602 MiB. These runs use different cache modes and shared
+machine conditions; they are not isolated universal speed or memory
+comparisons. Actual native opt-in MP4 export independently verified all
+108 frames at 1080×1920, 24 fps, 4.5 s, with exact 216,000 audio
+presentation samples (216,064 decoded AAC samples including codec padding).
+It was byte-identical to the previous verified uncached baseline MP4:
+`d122e47c2c79b39965935b804fc0c61e3102d112049d0afcc0173b08b513674f`.
+Independent decoded RGB and decoded PCM aggregate hashes also matched,
+respectively `52b6c81ea5fda5537729e7f5e52dc9420ee3df8db34cb1dba9e37e8510380920`
+and `ba989b4f8e4bbbfe1c2a1e072a9c1c84c5484e2d0d74c0fac8734ce939749c4a`.
+The actual opt-in full render's retained cache peaked at 66,462,020 of
+67,108,864 budget bytes, with 1,224 source hits, 46 misses, 563 window
+hits, 12 evictions and 132 patch hits. Its Python process peak RSS was
+276.926 MiB, excluding FFmpeg. This is measured renderer/cache behavior
+on original local source art, not a guarantee about a different
+workstation or a claim of human artistic approval.

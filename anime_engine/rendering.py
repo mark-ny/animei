@@ -37,6 +37,8 @@ class PatchCache:
         self.bytes = self.peak_bytes = self.evictions = 0
         self.patch_hits = self.patch_misses = 0
         self.source_hits = self.source_misses = 0
+        self.source_window_hits = self.source_window_conversions = 0
+        self.source_pixels_converted = self.source_pixels_avoided = 0
         self.scene = None
 
     def bind(self, scene):
@@ -135,14 +137,27 @@ class PatchCache:
                 # full-image conversion even for oversize backgrounds.
                 self.opaque_crops += 1
                 return source.crop(crop)
-        key = ("source", id(source))
+        # Window only a retained immutable source in the currently bound
+        # opt-in Scene. The Scene owns the alpha bbox and source identity;
+        # direct cache callers and legacy/default scenes do not crop.
+        box = None
+        if getattr(self.scene,"_affine_window",False):
+            from .affine import source_window
+            box = source_window(source,self.scene.bboxes.get(id(source)))
+        key = ("source",id(source)) if box is None else ("source",id(source),box)
         premul = self._get(key)
         if premul is None:
             self.source_misses += 1
-            premul = source.convert("RGBa")
+            sampled=source.crop(box) if box is not None else source
+            pixels=sampled.width*sampled.height
+            self.source_pixels_converted+=pixels
+            self.source_pixels_avoided+=source.width*source.height-pixels
+            if box is not None:self.source_window_conversions+=1
+            premul = sampled.convert("RGBa")
             self._put(key, premul, premul)
         else:
             self.source_hits += 1
+            if box is not None:self.source_window_hits+=1
         if crop is not None:
             # Keep the exact premultiply/unpremultiply rounding for
             # translucent artwork; never crop straight RGBA in this case.
@@ -155,6 +170,10 @@ class PatchCache:
                     entries=len(self.entries), evictions=self.evictions,
                     patch_hits=self.patch_hits, patch_misses=self.patch_misses,
                     source_hits=self.source_hits, source_misses=self.source_misses,
+                    source_window_hits=self.source_window_hits,
+                    source_window_conversions=self.source_window_conversions,
+                    source_pixels_converted=self.source_pixels_converted,
+                    source_pixels_avoided=self.source_pixels_avoided,
                     patch_bypasses=self.patch_bypasses,
                     patch_admissions=self.patch_admissions,
                     patch_oversize=self.patch_oversize,
