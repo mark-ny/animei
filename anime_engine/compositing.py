@@ -112,12 +112,37 @@ def _blend_python(front, back, mode):
     return bytes(out)
 
 
+def _opaque_rgb(src, dst, mode, np):
+    """Exact opaque-backdrop specialization of the general integer equation."""
+    sa=src[:,3:4].astype(np.uint32)
+    cs=src[:,:3].astype(np.uint32)
+    cb=dst[:,:3].astype(np.uint32)
+    # With backdrop alpha 255 the old denominator is 255*65025.
+    # Cancel the common factor 255 and fold the integer backdrop color
+    # into the numerator. Denominator 65025 is odd; no half-tie ambiguity.
+    if mode=="multiply":
+        return (cb-(sa*cb*(255-cs)+32512)//65025).astype(np.uint8)
+    if mode=="screen":
+        return (cb+(sa*cs*(255-cb)+32512)//65025).astype(np.uint8)
+    return (cb+(sa*np.minimum(cs,255-cb)+127)//255).astype(np.uint8)
+
+
 def _blend_numpy(front, back, mode, np):
     """The same integer equation as the scalar implementation, in a bounded block."""
     src = np.frombuffer(front, dtype=np.uint8).reshape(-1,4)
     dst = np.frombuffer(back, dtype=np.uint8).reshape(-1,4)
     out = dst.copy()
     active = src[:,3] != 0
+    if not np.any(active):
+        return out.tobytes()
+    if np.all(dst[:,3]==255):
+        # Dense opaque blocks avoid fancy indexing altogether. For a sparse
+        # light patch, touch only its nonzero-alpha pixels.
+        if np.count_nonzero(active)*2 < len(src):
+            out[active,:3]=_opaque_rgb(src[active],dst[active],mode,np)
+        else:
+            out[:,:3]=_opaque_rgb(src,dst,mode,np)
+        return out.tobytes()
     # Both-transparent and source-transparent preserve hidden backdrop
     # colors exactly; transparent backdrop reveals the original source.
     reveals = active & (dst[:,3] == 0)

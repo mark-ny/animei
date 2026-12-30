@@ -1269,3 +1269,24 @@ landmark and reveal opacity at both cut boundaries, while separately
 checking registered hand/lantern geometry across the two actor shots.
 The light is hand-painted, registered and opacity-animated, not a
 physically simulated illumination or automatically drawn in-between pose.
+
+### Grounded profile entrance and physical occlusion
+
+`examples/explorer_portal_walk_demo.py` uses the independently inked
+native full-body profile and rear-side explorer states from the artist's
+`portal-model-sheet.json`. The model sheet declares all paired torso,
+head and facial drawing filenames; one linked state switch at the
+threshold prevents a mismatched face or backpack. A four-step grounded
+sole phrase advances the pelvis 540 scene pixels. Both leg meshes bend
+around the fixed joint geometry while world-space stance anchors remain
+locked, with bounded angles and authored swing lift/pitch. Near and far
+sleeves are independently drawn rigid arm poses and move only at their
+shoulders, preserving the cuff and lantern attachment.
+
+Two masked portal panels physically slide apart to reveal the warm
+interior, and a distinct foreground jamb occludes the actor as she enters.
+The final pose deliberately remains partly visible behind the jamb,
+rather than faking disappearance with a fade. This is a single continuous
+six-second shot and has no editorial cut to hide foot motion. Artist
+choreography determines the stride and timing; it is not an automated
+collision, balance or physically simulated walking model.

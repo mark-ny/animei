@@ -1247,3 +1247,94 @@ Independent decoded RGB aggregate also matched:
 `4da26b0ff952ab4732cef9e40410f82f1dfe7217da1070a73f79aaae74dd21da`.
 These results demonstrate this workload's exact output parity and source
 conversion input reduction, not a creative acceptance or general speedup.
+
+## Exact opaque-backdrop lighting blend fast path
+
+The NumPy multiply/screen/add backend now specializes blocks whose **entire
+existing backdrop alpha is 255**. This is common when lighting is composited
+over an ordinary opaque background. It does not change the normal Pillow
+alpha-over path, scalar fallback, partially transparent backdrop behavior,
+source or backdrop colors under transparent coverage, block pixel cap or
+project/source registration. Source alpha may vary; an all-zero source block
+returns the unchanged backdrop. Sparse active blocks operate only on their
+nonzero source pixels, and dense opaque blocks avoid fancy-index gathering.
+
+The legacy separable source-over equation simplifies exactly for backdrop
+alpha 255. With 8-bit backdrop/source channel values `Cb,Cs` and source alpha
+`sa`, the result channel is:
+
+- Multiply: `Cb - (sa*Cb*(255-Cs) + 32512)//65025`
+- Screen: `Cb + (sa*Cs*(255-Cb) + 32512)//65025`
+- Add: `Cb + (sa*min(Cs,255-Cb) + 127)//255`
+
+The old denominator is `255*65025`; cancel the common factor 255, fold
+the integer backdrop term out of the numerator, and retain its half-up
+rounding. The reduced denominators are odd, so the subtraction form has
+no half-tie ambiguity. All products fit uint32; alpha stays 255. This is
+integer algebra, not an approximate shader, reduced precision or new blend
+model. Tests independently compare every 8-bit source-alpha/backdrop-color/
+source-color triple (16,777,216 per mode) against the unsimplified formula,
+plus sparse/dense source patterns, hidden RGB, zero source alpha, mixed
+backdrop fallback, immutability and the unchanged scalar implementation.
+
+Reproduce an actual lighting-kernel benchmark from an authored project,
+running the example in the chosen current or baseline engine checkout:
+
+```sh
+PYTHONPATH=. python examples/benchmark_opaque_blend.py project.json \
+  --frames 0 12 24 34 37 44 50 60 72 83 --repeats 3 --batches 3
+```
+
+The benchmark samples at most 80 deterministic real NumPy input blocks,
+retaining no more than 40 MiB of their source/backdrop bytes. Scene capture
+is excluded from its timing. Compare exact output hashes and repeated CPU
+times on the same original project; this is a kernel benchmark, not an
+end-to-end export benchmark.
+
+The original native 84-frame explorer lighting/reveal project, sampled at the
+ten frames above, spent 20.487 s in baseline rendering, of which 3.212 s
+was nonnormal `blend_patch` work and 2.480 s was the NumPy kernel
+(Pillow affine work was still the largest overall cost). The actual project
+sample produced 427 opacity-255 backdrop blocks; 127 had fewer than half
+their source pixels active. Capturing every sixth block yielded 72 real
+samples, 2,435,658 pixels. Replaying the **same** captured bytes three times
+per batch in the same process, alternating baseline/new kernel, retained the
+exact aggregate output hash
+`b074b24487315fd42e66b40dff3a5616e30f68a2848d163f4037758c5604ba9e`.
+Baseline kernel CPU times were 0.926 / 0.962 / 1.662 s; new kernel times
+0.446 / 0.249 / 0.416 s, a 56.7% lower median for those opaque blocks.
+
+Separately, six fresh-process ten-frame native project comparisons all
+matched raw RGBA hash
+`4f5b1659eddb568799c32d362effd5282ca720fe8e8a173976bce453ad27fa49`.
+Baseline wall times were 18.190 / 23.564 / 25.202 s; new times were
+16.348 / 19.594 / 39.919 s under concurrent shared work. These mixed full
+render numbers do not establish a whole-frame speedup. The measured gain
+is scoped to the opaque-block blend kernel on this workload; there is no
+general host RAM or export-throughput guarantee.
+
+A further same-process check used the already-loaded original reaction
+scene, alternating only the old/new NumPy blend function for scene frames
+50, 60, 72 and 83. All six raw frame aggregate hashes matched
+`f6795a5495209bd7145373f98a01ea347d3ea8dc1d1d1944dc9a9f79aa9bc1bd`.
+Observed baseline CPU times 25.678 / 17.222 / 18.724 s versus new
+15.200 / 11.259 / 9.914 s were lower in these batches, but still affected by
+shared concurrent rendering. The directly replayed same-input opaque blocks
+are the useful controlled kernel measurement; no universal full-scene
+improvement follows from the observed end-to-end timings.
+
+The complete original native three-shot reveal was independently rendered
+as raw RGBA in separate baseline/new processes; all 84 per-frame hashes and
+the aggregate were exact:
+`db06594b87b368bd5048c97333d85e99b7ccec4c972f823866705e4bc9694d80`.
+The full raw runs took 313.424 versus 206.605 s wall time and used
+308.473 versus 301.480 MiB peak Python RSS, respectively. Actual final
+MP4 export independently decoded all 84 frames at 1080×1920, 12 fps, 7 s
+(silent). Output bytes matched the preceding verified baseline MP4:
+`81ffcd44a1e8afc9f757dd7dc07bc208250ea03621f9562f0f4b1664b3efc5ed`.
+Independent decoded RGB aggregates also matched:
+`732e1a928b6928216c35c7bc995cf2bd87c765e66b669317e46e1cc6a731dd4b`.
+The final export took 317.15 s versus the prior baseline export's 182.34 s
+under different shared concurrent workloads. No full-project speed or
+memory reduction is claimed. Exact decode and reviewed contact sheet are
+technical proof, not human artistic approval of a final production.

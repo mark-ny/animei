@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.22.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.23.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.23: profile walking, portal depth and faster opaque lighting blends
+
+- Original native full-body side and rear-side explorer artwork combines registered grounded feet, weighted trousers, linked turn drawings and a physically opening, matte-clipped portal with foreground occlusion. The authored six-second walking scene has visible body movement and a turn. See `docs/PORTAL_PROFILE.md` and `docs/ACTING.md`.
+- Specialize the optional NumPy nonnormal blend path for wholly opaque backdrop blocks using exact integer math; transparent and mixed-backdrop handling retains the legacy general path. The measured lighting kernel is faster on the tested captured blocks, with exact native RGBA/MP4 parity; total render timing remains mixed. See `docs/PERFORMANCE.md`.
 
 ## Version 0.22: authored in-between drawings, motivated lighting and optional affine windows
 
