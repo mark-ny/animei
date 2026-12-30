@@ -4,7 +4,14 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.5.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.6.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.6: expressive face authoring and frame-aligned audio
+
+- Artist-named hidden alternative layers become editable held-cel tracks for eyelids, brows and expressions with preserved registration and parent controls. See `docs/AUTHORING.md` and `examples/make_face_cels_demo.py`.
+- Reusable frame-exact blink and wink phrases are compiled from authored open/half/closed eye drawings, with independent eye control and no changes to unrelated pose channels. See `docs/ACTING.md` and `examples/blink_demo.py`. Use either explicit cel tracks or a blink recipe for each eye, not both on the same layer.
+- Frame-authoritative audio alignment and MP4 verification make narration padding/trimming explicit and check the decoded timeline. See `docs/PERFORMANCE.md`.
+- These are original neutral engineering proofs, not automatic face drawing, phoneme recognition, or a studio-quality animation claim.
 
 ## Version 0.5: pen contact and editable grip landmarks
 

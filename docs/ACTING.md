@@ -200,6 +200,62 @@ as a 2D repositioning with no ink; the engine does not solve pressure, grip
 collision, finger articulation, or real depth. Treat the example as an
 engineering proof, not production character art.
 
+## Time a blink or wink with registered eye cels
+
+Give each eye its own static open-eye layer with an aligned pivot under the
+face/head rig. Draw a matching half-lid and closed-lid PNG on exactly the same
+transparent canvas. A blink recipe schedules actual artwork rather than scaling
+an eyeball or applying an opaque oval:
+
+```json
+{
+  "version": 1,
+  "blinks": [
+    {"layer": "eye_l", "half": "sprites/eye_half.png",
+     "closed": "sprites/eye_closed.png",
+     "events": [{"frame": 11}, {"frame": 31, "close_frames": 1,
+                              "hold_frames": 3, "open_frames": 2}]},
+    {"layer": "eye_r", "half": "sprites/eye_half.png",
+     "closed": "sprites/eye_closed.png", "events": [{"frame": 11}]}
+  ]
+}
+```
+
+- `frame` is the first half-lid frame (zero-based, at least 1).
+  `close_frames` counts the half-lid frames on the way down (default 1),
+  `hold_frames` counts the fully closed frames (default 1), and
+  `open_frames` counts the half-lid frames on reopening (default 2).
+  Each count must be 1–60. The eye reopens at frame + close + hold + open.
+  Timing is authored rather than random; place blinks on thoughtful accent
+  points in the performance. These are held drawing substitutions, not an
+  interpolating eyelid mesh.
+- Both eye groups can share a frame for a blink or use staggered, independent
+  timings for a wink or asymmetric reaction. At least one open frame must
+  separate events on a given eye, and the eye must finish open within the
+  shot. Each group supports up to 249 events (997 held cels including open).
+- Compilation transforms only the targeted layer's `asset` into ordinary
+  `cels`. Parent, pivot, depth, motions, other artwork and mouth cues
+  remain untouched. A pre-existing cel or mesh schedule on that eye is an
+  error, not silently overwritten. The separate source scene stays editable.
+- The file compiler checks that all actual registered cel images have the
+  same size and are legitimate project-local files. The caller must align the
+  painted eye position within those images. Re-author event frames when the
+  shot frame rate changes.
+
+Create and inspect an original four-second illustrated face calibration:
+
+```sh
+python examples/blink_demo.py renders/blink
+python -m anime_engine.acting renders/blink/base.json renders/blink/acting.json --out renders/blink/scene.json
+python -m anime_engine validate renders/blink/scene.json
+python -m anime_engine render renders/blink/scene.json --out renders/blink/proof.mp4
+```
+
+The left/right eyes perform a simultaneous blink, a left-eye wink with a
+three-frame closure, and a staggered two-eye blink during subtle head and
+eyebrow motion. It is an original, silent engineering calibration, not a
+finished studio animation or an automatic expression/lip-sync generator.
+
 ## Production workflow
 
 1. Establish the neutral pose and stable silhouette. Use the supplied canonical

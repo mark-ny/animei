@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from hashlib import sha256
+from fractions import Fraction
 import json
 import os
 from pathlib import Path
@@ -251,8 +252,81 @@ def _encode(args, scene, cache, stall_timeout=120):
                 pool.shutdown(wait=True)
 
 
-def verify_mp4(path, scene):
-    """Check stream metadata and fully decode every frame, failing on errors."""
+AUDIO_RATE = 48_000
+
+
+def audio_samples(scene):
+    """Nearest audio sample to the authoritative integer video-frame duration."""
+    return round(Fraction(scene.frames * AUDIO_RATE, scene.fps))
+
+
+def _stream_times(stream):
+    """Use integer timestamp metadata rather than rounded decimal seconds."""
+    try:
+        base = Fraction(stream["time_base"])
+        start = int(stream["start_pts"]) * base
+        duration = int(stream["duration_ts"]) * base
+    except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+        raise ValueError("missing or invalid encoded stream timing") from exc
+    if base <= 0 or duration <= 0:
+        fail("invalid encoded stream timebase/duration")
+    return start, duration
+
+
+def _verify_timing(video, audio, scene):
+    expected = Fraction(scene.frames, scene.fps)
+    start, duration = _stream_times(video)
+    # MP4's movie edit list can round by one audio sample; a whole video
+    # frame difference is never acceptable. Native video track timestamps
+    # should ordinarily equal the exact rational duration.
+    tolerance = Fraction(1, AUDIO_RATE)
+    if abs(start) > tolerance or abs(duration - expected) > tolerance:
+        fail("encoded video start/duration mismatch")
+    if not audio:
+        return
+    track = audio[0]
+    if track.get("codec_name") != "aac" or track.get("sample_rate") != str(AUDIO_RATE):
+        fail("encoded audio codec/sample rate mismatch")
+    start, duration = _stream_times(track)
+    if abs(start) > tolerance:
+        fail("encoded audio does not start at scene time zero")
+    if abs(duration - Fraction(audio_samples(scene), AUDIO_RATE)) > tolerance:
+        fail("encoded audio duration does not match scene frame count")
+
+
+def _verify_decoded_audio(path, scene):
+    # framecrc is a bounded, per-decoded-frame text report, not a PCM buffer.
+    # 300 seconds of AAC at 48 kHz produces about 14,063 lines. Keeping a
+    # small text report avoids capturing tens of MiB of decoded PCM.
+    result = subprocess.run(
+        ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(path),
+         "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "framecrc", "-"],
+        check=True, capture_output=True, text=True, timeout=180)
+    cursor = 0
+    timebase_ok = False
+    for line in result.stdout.splitlines():
+        if line.startswith("#tb 0: "):
+            timebase_ok = Fraction(line.split(":", 1)[1].strip()) == Fraction(1, AUDIO_RATE)
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split(",")
+        if len(fields) < 6:
+            fail("invalid decoded audio frame report")
+        stream, dts, pts, samples = map(int, fields[:4])
+        if stream != 0 or pts != cursor or dts != cursor or not 0 < samples <= 1024:
+            fail("decoded audio timeline has a gap, overlap or invalid packet")
+        cursor += samples
+    expected = audio_samples(scene)
+    # AAC-LC's last decoded packet may contain up to 1023 trailing pad
+    # samples; MP4 timing/edit metadata controls their presentation.
+    # The effective track duration must still pass _verify_timing above.
+    if not timebase_ok or not expected <= cursor <= expected + 1023:
+        fail("decoded audio sample count mismatch")
+    return cursor
+
+
+def _verify_mp4(path, scene):
+    """Check stream metadata and decode video/audio independently."""
     info = probe(path)
     streams = info["streams"]
     video = [s for s in streams if s["codec_type"] == "video"]
@@ -265,16 +339,21 @@ def verify_mp4(path, scene):
         fail("encoded dimensions/codec/frame count mismatch")
     if v.get("avg_frame_rate") not in (f"{scene.fps}/1", str(scene.fps)):
         fail("encoded frame rate mismatch")
+    _verify_timing(v, audio, scene)
     args = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(path),
             "-map", "0:v:0"]
-    if scene.audio:
-        args += ["-map", "0:a:0"]
     args += ["-vsync", "0", "-progress", "pipe:1", "-nostats", "-f", "null", "-"]
     result = subprocess.run(args, check=True, capture_output=True, text=True, timeout=180)
     progress = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     if progress.get("progress") != "end" or int(progress.get("frame", "-1")) != scene.frames:
         fail("decoded frame count mismatch")
-    return scene.frames
+    audio_count = _verify_decoded_audio(path, scene) if scene.audio else None
+    return scene.frames, audio_count
+
+
+def verify_mp4(path, scene):
+    """Validate streams, timing, and full decode; return video frame count."""
+    return _verify_mp4(path, scene)[0]
 
 
 def render(scene, path, cache_mib=0):
@@ -299,17 +378,29 @@ def render(scene, path, cache_mib=0):
             args += ["-i", str(scene.audio)]
         args += ["-map", "0:v:0"]
         if scene.audio:
-            args += ["-map", "1:a:0", "-af", "apad", "-c:a", "aac", "-b:a", "160k"]
+            # The recording is a contiguous local sample stream positioned
+            # at scene time zero. Normalize sample rate and timestamps,
+            # then fit to the frame-authoritative sample count (pad with
+            # silence or trim a longer recording, never stretch speech).
+            samples = audio_samples(scene)
+            audio_filter = (f"aresample={AUDIO_RATE},asetpts=N/SR/TB,"
+                            f"apad=whole_len={samples},atrim=end_sample={samples}")
+            args += ["-map", "1:a:0", "-af", audio_filter,
+                     "-c:a", "aac", "-b:a", "160k"]
         args += ["-t", f"{scene.duration:.9f}", "-c:v", "libx264",
                  "-preset", "fast", "-crf", "18", "-threads", "2",
-                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(tmp)]
+                 "-pix_fmt", "yuv420p", "-movie_timescale", str(AUDIO_RATE),
+                 "-movflags", "+faststart", str(tmp)]
         _encode(args, scene, cache)
         encoded = time.monotonic()
-        decoded = verify_mp4(tmp, scene)
+        decoded, decoded_audio = _verify_mp4(tmp, scene)
         # Atomic publication after full verification; existing target is never replaced.
         os.link(tmp, path)
     return dict(output=str(path), frames=scene.frames, fps=scene.fps,
                 duration=scene.duration, size=list(scene.size), audio=bool(scene.audio),
+                audio_sample_rate=AUDIO_RATE if scene.audio else None,
+                audio_timeline_samples=audio_samples(scene) if scene.audio else None,
+                decoded_audio_samples=decoded_audio,
                 seconds=round(time.monotonic() - start, 2), decoded_frames=decoded,
                 encode_seconds=round(encoded - start, 3), cache=cache.stats() if cache else None,
                 process_peak_rss_mib=peak_rss_mib())

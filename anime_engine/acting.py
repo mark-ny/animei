@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from .core import DEFAULT, EASINGS, MAX_FILE, Scene, Track, fail, number, read_json
+from .core import DEFAULT, EASINGS, MAX_FILE, Scene, Track, fail, integer, number, read_json
 
 
 def _mapping(value, name):
@@ -33,14 +33,54 @@ def _fields(value, allowed, name):
         fail(f"{name}: unknown field(s): {', '.join(sorted(value.keys() - allowed))}")
 
 
+def _bake_blinks(layers, entries, frames, fps):
+    """Compile artist-drawn eyelid poses into held cel switches at exact frames."""
+    for item in _array(entries, "blinks", 100):
+        _fields(item, {"layer", "half", "closed", "events"}, "blink group")
+        name = item.get("layer")
+        if not isinstance(name, str) or name not in layers:
+            fail("blink group requires an existing layer")
+        layer = layers[name]
+        if "asset" not in layer or any(k in layer for k in ("mesh", "mouths", "cels")):
+            fail(f"{name}: blink layer must be a separate static asset (no mesh, mouth or cel schedule)")
+        opened, half, closed = layer["asset"], item.get("half"), item.get("closed")
+        if not all(isinstance(x, str) and x for x in (opened, half, closed)):
+            fail(f"{name}: open, half and closed eye asset paths are required")
+        if len({opened, half, closed}) != 3:
+            fail(f"{name}: eye artwork paths must be distinct")
+        events = _array(item.get("events"), "blink events", 249)
+        if not events:
+            fail("blink events cannot be empty")
+        cels = [{"t": 0, "asset": opened}]
+        last_end = 0
+        for event in events:
+            _fields(event, {"frame", "close_frames", "hold_frames", "open_frames"}, "blink event")
+            start = integer(event.get("frame"), "blink start frame", 1, frames-1)
+            close = integer(event.get("close_frames", 1), "blink close frames", 1, 60)
+            hold = integer(event.get("hold_frames", 1), "blink hold frames", 1, 60)
+            opening = integer(event.get("open_frames", 2), "blink open frames", 1, 60)
+            end = start + close + hold + opening
+            if start <= last_end:
+                fail(f"{name}: blink events must be ordered with at least one open frame between")
+            if end >= frames:
+                fail(f"{name}: blink must finish within the shot with an open frame")
+            for frame, asset in ((start,half), (start+close,closed),
+                                 (start+close+hold,half), (end,opened)):
+                cels.append({"t":frame/fps,"asset":asset})
+            last_end = end
+        layer.pop("asset")
+        layer["cels"] = cels
+
+
 def compile_acting(scene, recipe):
     """Return a new renderable scene dict without changing scene or recipe.
 
     Poses are absolute local transforms. Unspecified channels retain their previous
     values. Secondary motion is additive and evaluated over the existing curve.
-    Optional contact pins are baked last into existing IK target tracks.
+    Optional contact pins are baked into existing IK target tracks.
+    Drawn eyelid states are compiled to frame-aligned held cels.
     """
-    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts"}, "acting recipe")
+    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts", "blinks"}, "acting recipe")
     if recipe.get("version") != 1:
         fail("acting recipe version must be 1")
     scene = copy.deepcopy(scene)
@@ -163,6 +203,7 @@ def compile_acting(scene, recipe):
         layer["keyframes"] = final
     from .contacts import bake_contacts
     bake_contacts(scene, recipe.get("contacts", []))
+    _bake_blinks(layers, recipe.get("blinks", []), frames, fps)
     return scene
 
 
@@ -175,7 +216,8 @@ def compile_file(scene_path, recipe_path, output_path):
     if output_path == scene_path or output_path.exists() or output_path.is_symlink():
         fail("choose a new output path distinct from the source scene")
     Scene(scene_path)
-    data = compile_acting(read_json(scene_path), read_json(recipe_path))
+    recipe = read_json(recipe_path)
+    data = compile_acting(read_json(scene_path), recipe)
     encoded = json.dumps(data, indent=2).encode("utf-8")
     if len(encoded)>MAX_FILE:
         fail("compiled scene exceeds 32 MiB")
@@ -184,7 +226,10 @@ def compile_file(scene_path, recipe_path, output_path):
         with tempfile.NamedTemporaryFile(dir=output_path.parent, suffix=".json", delete=False) as f:
             temp = Path(f.name)
             f.write(encoded)
-        Scene(temp)
+        compiled = Scene(temp)
+        for item in recipe.get("blinks", []):
+            if len({image.size for _, image in compiled.ids[item["layer"]]["cels"]}) != 1:
+                fail(f"{item['layer']}: blink artwork must have matching dimensions")
         os.link(temp, output_path)
     finally:
         if temp is not None:

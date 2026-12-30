@@ -36,8 +36,9 @@ Why Python first? Minimal implementation and dependency footprint, quick testing
 2. **0.2 art/acting and motion — implemented:** basic safe OpenRaster import, analytic two-bone reach, layer-based bone hierarchy, weighted skin deformation, keyed mesh morphs, pose/rig validation and 120-frame proof.
 3. **0.3 acting, authoring and reliability — implemented:** tapered pressure ink, explicit named-layer rig template, reusable pose/beat compiler, additive secondary motion, optional bounded exact raster caching, deterministic profiling, encoder stall protection and decoded-frame checks.
 4. **0.4 contact-aware production — implemented:** world-space IK endpoint locks, editable bounded paint-time clipping and brush smoothing, two-touch exact raster admission with measured HD behavior. Still pending: live deforming masks, contact-locked full walk cycles and foot orientation, general multi-bone IK, richer facial expressions and shot timing.
-5. **0.5 speech/agent API:** optional better local recognizers, portable cue format and audio alignment benchmarking, safe structured API, reproducible asset cache, review ledger and scene diff.
-6. **0.6 performance:** profile, test SIMD and native/wgpu/Rust or WASM compositor selectively; cache dirty layers and tile updates; benchmark on low-memory Linux.
-7. **Production-quality:** strong original character designs, art direction, key poses and in-betweens, cleanup/paint, compositing, voice performance and human QC. Optional licensed image/video models only when explicitly selected and suitable. Studio-quality films require more than a renderer.
+5. **0.5 precise contact and artwork — implemented:** timed scene-space paths for prop contacts, grip landmarks, editable foreground ordering and measured exact crop paths.
+6. **0.6 facial authoring and audio timing — implemented:** discrete artist-named facial cel tracks, frame-baked blink/wink recipes and frame-authoritative AAC mux validation.
+7. **Next performance and workflow:** profile, test SIMD and native/wgpu/Rust or WASM compositor selectively; cache dirty layers and tile updates; benchmark on low-memory Linux.
+8. **Production-quality:** strong original character designs, art direction, key poses and in-betweens, cleanup/paint, compositing, voice performance and human QC. Optional licensed image/video models only when explicitly selected and suitable. Studio-quality films require more than a renderer.
 
 These are development goals, not claims that the alpha creates complete studio anime movies or performs learned model training.

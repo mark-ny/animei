@@ -231,3 +231,57 @@ timing is a controlled end-to-end speed claim. The new renderer used
 regression suite passed 42/42 tests, including opaque/translucent random
 pixel crops, out-of-bounds mapping, source immutability, fractional affine
 fallback, bounded metadata and verified MP4 export.
+
+## Frame-authoritative audio timing and decoded continuity
+
+A rendered recording is interpreted as contiguous samples positioned at scene
+frame zero (not its container's PTS offset). The encoder resamples to modern
+48 kHz AAC, resets sample timestamps, then pads with actual silent samples or
+trims at the nearest integer sample to `frames × 48000 / fps`. It does not
+stretch speech, infer dialogue, or silently preserve external container offsets.
+For intentionally delayed narration, include actual leading silent samples in
+the local recording. This contract matches sample-time-based lip cue authoring.
+
+The MP4 uses a 48 kHz movie timescale; video and audio must start at zero and
+have the expected duration to within one sample (20.83 µs). The audio stream
+must be AAC at 48 kHz. Complete video decode still checks exactly the requested
+number of frames; a separate error-fatal audio decode checks contiguous decoded
+PCM timestamps, positive packet sample counts and total decoded samples. This
+uses FFmpeg's text `framecrc` report, not an entire raw recording held in Python.
+AAC's final decoded frame may contain up to 1,023 codec padding samples; the
+MP4 track's verified duration controls actual playback. A timing discontinuity
+is rejected even when container start and duration metadata look correct.
+The verified output still publishes atomically only after both checks pass.
+The CLI reports `audio_sample_rate`, `audio_timeline_samples` and
+`decoded_audio_samples` (null for a silent project).
+
+A real regression demonstrated that the previous verifier accepted a 37-frame
+video whose audio started about 0.203 s late and was only 0.380 s long. Tests
+now reject delayed AAC, prematurely ended audio, and a dropped range of AAC
+packets whose start, duration, rate and timebase metadata match the valid
+track. Other tests cover short 44.1 kHz recordings with silent padding,
+long 32 kHz recordings with nonzero container starts (normalized, not delayed),
+non-integer sample/frame timing, and a single 60 FPS frame.
+
+Reproduce the original **non-musical diagnostic** (two generated noise pulses,
+no protected asset, music or voice):
+
+```sh
+PYTHONPATH=. python examples/av_sync_demo.py renders/av-sync
+python -m anime_engine validate renders/av-sync/scene.json
+python -m anime_engine render renders/av-sync/scene.json --out renders/av-sync/proof.mp4
+```
+
+One local run: 1080×1920 at 29 FPS, 37 H.264 frames / 37 decoded frames;
+video duration 37/29 s = 1.275862 s, audio PTS 0, audio presentation duration
+61,241 samples / 48,000 Hz = 1.275854 s, decoded duration 61,440 samples
+(includes 199 trailing AAC padding samples). Video and audio duration differ
+by only 0.0079 ms. Wall time 7.36 s, peak Python RSS 46.672 MiB, excluding
+FFmpeg; shared-cloud observations, not a hardware guarantee. Center pixel
+measurements in decoded video confirmed the indicator was active on exactly
+frames 5–7 and 21–23. Decoded PCM energy above a 2,500 RMS threshold in 5 ms
+windows showed pulse starts at 0.170 / 0.720 s versus authored 0.172414 /
+0.724138 s, both within 5 ms; pulse ends at 0.280 / 0.830 s, also within
+5 ms. The decoded final tail after 1.0 s was exactly silent. This verifies
+media timing and padded export, **not** voice recognition, lip-shape accuracy,
+art quality, intentional multi-track mixing, or long-form studio production.

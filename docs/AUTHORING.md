@@ -223,3 +223,68 @@ registration and depth, not handwriting or anatomical simulation. For a hand
 opening, rotating edge-on or exchanging a prop, author matching new poses/cels
 and shot-specific depth orders. Dynamic z, animated masks and actual finger
 collision constraints are not part of this offline authoring feature.
+
+## Named expression and cel tracks
+
+Author a visible default drawing and hidden alternate drawings in the same
+full-canvas paint/ORA layer stack. Keep their registration identical. An eye's
+half-closed and shut drawings are real artwork, not an opacity fade over an
+open eye. A brow, hand pose or other discrete expression uses the same
+mechanism. Add a `cel_tracks` map to the existing rig spec:
+
+```json
+{
+  "controls": [{"id":"head","pivot":[256,322]}],
+  "attachments": {"Left eye open":"head"},
+  "cel_tracks": {
+    "Left eye open": [
+      {"frame":0,"layer":"Left eye open"},
+      {"frame":14,"layer":"Left eye half"},
+      {"frame":15,"layer":"Left eye closed"},
+      {"frame":17,"layer":"Left eye half"},
+      {"frame":18,"layer":"Left eye open"}
+    ]
+  }
+}
+```
+
+The primary named layer must be visible. The first entry must use that
+drawing at frame zero. Subsequent entries use exact, strictly increasing
+integer frame indices before the final scene frame count; each drawing
+holds until the next entry, with no interpolation. At 24 fps this example
+shows the half-closed drawing for one frame, the closed drawing for two
+frames, the half-closed drawing for one frame, then opens again. Keep
+variants hidden, with the same layer opacity as the primary, and do not
+attach them independently. A variant belongs to one track only; use a
+separate named alternate for each independently moving part. All original
+layers remain separately editable in the source stack and OpenRaster.
+If `draw_order` is present, it still lists every original name exactly
+once; variants inherit the primary's z position rather than changing depth.
+
+The authoring compiler creates one scene layer with held `cels`; consumed
+hidden alternatives become relative asset references instead of separate
+scene nodes. The primary keeps its parent, transform, opacity and z. A
+separate eyebrow channel or mouth expression channel can have its own
+schedule, with artwork layers above and below unaffected. There are at most
+1,000 entries per track, and the original total layer/asset budgets still
+apply. The engine validates the generated scene before publishing it. It
+neither modifies imported PNGs nor rewrites the source ORA.
+
+### Face expression proof
+
+```sh
+PYTHONPATH=. python examples/make_face_cels_demo.py renders/face-cels
+python -m anime_engine validate renders/face-cels/face-motion.json
+python -m anime_engine preview renders/face-cels/face-motion.json --frame 16 --out renders/face-cels/blink.png
+python -m anime_engine render renders/face-cels/face-motion.json --out renders/face-cels/face-proof.mp4
+```
+
+The 3-second, 24 fps original character art study reuses the neutral ink
+study identity with separately drawn left/right open, half and closed
+eyelids, independently moving eyebrows and rested/smiling mouth cels. It
+includes a blink, small head tilt, smile and a wink. These are authored
+expression drawings, not an automatically inferred animation, speech
+recognition, phoneme lip-sync or studio-quality benchmark. Use the existing
+Rhubarb mouth-cue workflow for dialogue. When using a separate blink-specific
+compiler, start from static primary artwork instead of overriding an already
+authored eye cel schedule.

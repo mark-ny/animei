@@ -47,8 +47,8 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
     fps=integer(fps,"fps",1,60)
     duration=number(duration,"duration",1/fps,300)
     config={} if spec is None else read_json(spec)
-    if not isinstance(config,dict) or set(config)-{"controls","attachments","landmarks","draw_order"}:
-        fail("rig spec supports controls, attachments, landmarks and draw_order")
+    if not isinstance(config,dict) or set(config)-{"controls","attachments","landmarks","draw_order","cel_tracks"}:
+        fail("rig spec supports controls, attachments, landmarks, draw_order and cel_tracks")
     controls=config.get("controls",[])
     attachments=config.get("attachments",{})
     landmarks=config.get("landmarks",[])
@@ -82,6 +82,7 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
         # origin at the landmark, not a pivoted identity transform.
         layers.append({"id":ident,"parent":parent,"transform":{"x":x,"y":y}})
         landmark_ids.add(ident)
+    art_layers={};art_meta={}
     for i,row in enumerate(rows):
         if not isinstance(row,dict):fail("layer must be an object")
         name=_name(row.get("name"),"layer name")
@@ -101,6 +102,8 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
             if parent not in control_ids:fail(f"unknown attachment control: {parent}")
             layer["parent"]=parent
         layers.append(layer)
+        art_layers[name]=layer
+        art_meta[name]=(visible,opacity)
     if set(attachments)-art_names:fail("attachment refers to an unknown artwork layer")
     if "draw_order" in config:
         order=config["draw_order"]
@@ -110,6 +113,43 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
         z={name:i for i,name in enumerate(order)}
         for layer in layers:
             if layer["id"] in art_names:layer["z"]=z[layer["id"]]
+    # Compile artist-named hidden alternative drawings into one held-cel
+    # channel per visible artwork layer. The ORA and source stack stay intact.
+    cel_tracks=config.get("cel_tracks",{})
+    if not isinstance(cel_tracks,dict) or len(cel_tracks)>len(rows):
+        fail("cel_tracks must map visible artwork names to bounded frame lists")
+    variant_owner={}
+    for name,cues in cel_tracks.items():
+        if name not in art_layers or not art_meta[name][0]:
+            fail("cel track needs a visible primary artwork layer")
+        if not isinstance(cues,list) or not 1<=len(cues)<=1000:
+            fail("cel track requires 1-1000 frame entries")
+        previous=-1
+        cels=[]
+        for cue in cues:
+            if not isinstance(cue,dict) or set(cue)!={"frame","layer"}:
+                fail("cel entry requires frame and layer")
+            frame=integer(cue["frame"],"cel frame",0,round(duration*fps)-1)
+            alt=_name(cue["layer"],"cel artwork name")
+            if alt not in art_layers:
+                fail("unknown cel artwork layer")
+            if frame<=previous or (previous==-1 and (frame!=0 or alt!=name)):
+                fail("cel frames must increase, starting with primary artwork at frame zero")
+            if alt!=name:
+                visible,opacity=art_meta[alt]
+                if (visible or opacity!=art_meta[name][1] or alt in attachments or
+                    alt in cel_tracks):
+                    fail("alternative cels must be hidden, unattached, and share primary opacity")
+                if variant_owner.get(alt,name)!=name:
+                    fail("alternative drawing cannot be shared by different cel tracks")
+                variant_owner[alt]=name
+            cels.append({"t":frame/fps,"asset":art_layers[alt]["asset"]})
+            previous=frame
+        del art_layers[name]["asset"]
+        art_layers[name]["cels"]=cels
+    # Alternative drawings are consumed by the channel, not separate hidden
+    # scene nodes. The primary retains its parent, opacity and original depth.
+    layers=[layer for layer in layers if layer["id"] not in variant_owner]
     scene={"version":1,"canvas":{"width":w,"height":h,"fps":fps,"duration":duration,"background":"#00000000"},"layers":layers}
     # Validate using the actual scene loader before atomically creating the
     # destination without an overwrite. Temporary file lives beside assets.
@@ -127,7 +167,7 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("manifest",help="layers.json emitted by paint/import-ora")
-    p.add_argument("--spec",help="JSON controls, attachments, landmarks, draw order; omit for plain layered scene")
+    p.add_argument("--spec",help="JSON controls, attachments, landmarks, draw order, cel tracks; omit for plain layered scene")
     p.add_argument("--out",default="scene.json",help="new JSON basename alongside manifest")
     p.add_argument("--fps",default=24,type=int)
     p.add_argument("--duration",default=2.0,type=float)
