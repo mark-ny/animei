@@ -345,13 +345,34 @@ def _verify_mp4(path, scene):
     if v.get("avg_frame_rate") not in (f"{scene.fps}/1", str(scene.fps)):
         fail("encoded frame rate mismatch")
     _verify_timing(v, audio, scene)
-    args = ["ffmpeg", "-v", "error", "-xerror", "-nostdin",
+    # Decode every video frame and retain its native PTS. A wrapped frame
+    # encoder passes small frame-reference packets to framecrc without
+    # serializing full HD pixel buffers or re-encoding H.264. The CRC of
+    # the wrapper is not a pixel checksum and is intentionally ignored.
+    native_base = Fraction(v["time_base"])
+    args = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-copyts",
             "-protocol_whitelist", "file", "-f", "mov", "-i", str(path),
-            "-map", "0:v:0"]
-    args += ["-vsync", "0", "-progress", "pipe:1", "-nostats", "-f", "null", "-"]
+            "-map", "0:v:0", "-vsync", "0", "-enc_time_base", str(native_base),
+            "-c:v", "wrapped_avframe", "-f", "framecrc", "-"]
     result = subprocess.run(args, check=True, capture_output=True, text=True, timeout=180)
-    progress = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
-    if progress.get("progress") != "end" or int(progress.get("frame", "-1")) != scene.frames:
+    decoded = 0
+    base = None
+    for line in result.stdout.splitlines():
+        if line.startswith("#tb 0: "):
+            base = Fraction(line.split(":", 1)[1].strip())
+            if base != native_base:
+                fail("decoded video timebase mismatch")
+        if not line or line.startswith("#"):
+            continue
+        fields = line.split(",")
+        if len(fields) < 6 or base is None:
+            fail("invalid decoded video frame report")
+        stream, dts, pts, duration = map(int, fields[:4])
+        if (stream != 0 or dts != pts or base * pts != Fraction(decoded, scene.fps) or
+                duration < 0 or duration > 0 and base * duration != Fraction(1, scene.fps)):
+            fail("decoded video timeline has a gap, overlap or non-frame-aligned timestamp")
+        decoded += 1
+    if base is None or decoded != scene.frames:
         fail("decoded frame count mismatch")
     audio_count = _verify_decoded_audio(path, scene) if scene.audio else None
     return scene.frames, audio_count

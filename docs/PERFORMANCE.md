@@ -488,3 +488,92 @@ which would truncate a placed clip, clip preservation through checkpoints
 and portable archive restoration with byte-identical remixed WAV, and actual
 decoded AAC gain/fade behavior across visual transitions. Legacy single-master
 WAV and silent projects retain their existing export paths.
+
+## Native-HD project benchmark and strict decoded video clock
+
+Generate a repeatable, original 1080×1920 project with full-resolution
+background art, transparent lighting, separate character body/eyes,
+foreground, moving cameras, a four-frame visual dissolve, a hard cut, and
+two explicitly placed local non-musical PCM calibration clips:
+
+```sh
+python examples/project_hd_benchmark.py renders/hd-project
+python -m anime_engine.timeline validate renders/hd-project/project.json
+python -m anime_engine render-project renders/hd-project/project.json --out renders/hd-project/proof.mp4 --cache-mib 32
+python -m anime_engine verify-project renders/hd-project/project.json renders/hd-project/proof.mp4
+```
+
+For raster-only comparison (no video/audio encoding):
+
+```python
+from anime_engine.timeline import Project
+from anime_engine.rendering import profile
+from time import process_time
+p = Project("renders/hd-project/project.json")
+start = process_time()
+print(profile(p, cache_mib=32, max_frames=36))
+print("process CPU seconds", process_time()-start)
+```
+
+The 12 FPS project is 36 frames / 3 seconds. The visual timeline uses
+source ranges establish [2,18), close [3,19) with overlap [12,16),
+and return [16,24) starting at project frame 28. Audio render and verification
+report exactly 144,000 presentation samples with 144,384 decoded AAC samples
+(384 allowed trailing pad). In the baseline shared-machine render, all
+36 frames were decoded successfully; 32 MiB cache peak was 21,811,200 bytes
+and process RSS was 132.078 MiB (not FFmpeg memory). Every raw RGBA frame's
+concatenated SHA-256 was
+`6d66b647e1191953ad21732cf868cba612784315297d67e5c5ff5f5a25019b87`
+in the tested environment. The neutral art demonstrates engineering
+capability, not an artist-reviewed animation or real-time performance claim.
+
+### Profile findings and a rejected optimization
+
+A cProfile run identified Pillow bicubic affine transforms as the principal
+raster cost (27.787 s self time of 33.384 s total under shared workload).
+A prototype used three-channel RGB bicubic filtering only when an opaque
+RGBA source was provably interior to all output samples/taps, retaining
+premultiplied RGBA fallback elsewhere. In a four-transform microbenchmark
+on actual HD art it took 1.14 s versus 1.51 s for the existing path and was
+byte-exact. Random subpixel/shear/reflection and edge-fallback checks also
+matched. However, the whole project's measurements were not consistent:
+
+| Same fixture, 32 MiB cache | Original | Prototype |
+| --- | ---: | ---: |
+| First uncoded profile | 22.402 s | 23.700 s |
+| Reversed-order repeat uncoded profile | 20.598 s | 23.199 s |
+| Reversed-order repeat process CPU incl. hashing | 21.416 s | 23.800 s |
+| First full encode+verify | 33.54 s | 29.01 s |
+| First full encode+verify process peak RSS | 132.078 MiB | 130.164 MiB |
+
+The prototype ran 31 times in the full project. There was no reproducible
+end-to-end improvement, so its production code was **reverted**. The original
+resampling/cache behavior remains the default. Every rendered RGBA byte
+matched between the attempted optimization and baseline, as did all 36
+decoded RGB frame hashes and all 141 decoded stereo PCM frame hashes
+(independent FFmpeg framemd5 comparison, including packet timing). Those
+results do not justify shipping the slower raster path. Shared-compute
+timings fluctuate; use repeatable same-fixture measurements on target hardware,
+not individual favorable timings, to assess future changes.
+
+### Verify every decoded video timestamp
+
+Video verification now uses native-timebase wrapped AVFrame packets in
+FFmpeg framecrc instead of only counting decoded frames in a null sink.
+This still fully decodes H.264, but emits a bounded text report with PTS,
+DTS, duration, and tiny frame-reference packets, not full raster frames.
+Wrapper CRC values are not image checksums and are ignored. Each decoded
+frame's timing must match the exact rational project frame clock; a positive
+reported frame duration must be exactly one frame interval. Stream start,
+end, average FPS, dimensions, expected count and strict AAC timing checks
+remain in force. There is no extra video decode pass.
+
+A targeted six-frame H.264 example was remuxed with the second presentation
+timestamp shifted by one-quarter frame while preserving aggregate start,
+duration, frame count, dimensions, codec, and average FPS. It passes the
+aggregate timing checks but the new verifier rejects its uneven decoded
+frame timeline. The native-HD proof generated with the unchanged default
+renderer passes the stricter verifier; the HD regression checks exact cached
+and uncached pixels at representative dissolve entry, mid-blend, exit and
+hard-cut frames. Verification is still structural, not authentication that
+an arbitrary video depicts the intended art.

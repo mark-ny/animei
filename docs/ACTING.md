@@ -512,3 +512,61 @@ Its eyebrow lift, head tilt, delayed smile, two hand waves, two independent
 blink events and final relief are authored from original neutral artwork.
 It is a stylized engineering illustration with only a few held drawings,
 not automatic lip-sync, speech-driven expression, or finished animation.
+
+## Recognize an authorized local recording with Rhubarb
+
+The optional recognizer adapter is a local process boundary, **not a new
+speech-recognition model**. Install the official trusted Rhubarb release
+separately, and explicitly provide its executable path. Do not pass an
+untrusted script or binary; providing a path authorizes its execution on
+your computer. The adapter checks the executable exists and can be run,
+but does not authenticate its identity or sandbox it.
+
+```sh
+python -m anime_engine lipsync project/voice.wav \
+    --rhubarb /path/to/installed/rhubarb \
+    --dialog project/dialog.txt --recognizer pocketSphinx \
+    --timeout 300 --out project/cues.json
+```
+
+- Use an authorized local, nonempty direct WAV, MP3, FLAC, Ogg/Opus, M4A or
+  AAC file (maximum 64 MiB); explicit demuxers reject playlists and URLs,
+  and FFmpeg's input protocol allowlist disables network protocols. Other
+  formats require a separate trusted local conversion.
+- FFmpeg selects the first audio stream and converts it to mono, signed
+  16-bit PCM at 16 kHz in a private temporary directory. The adapter checks
+  the decoded sample count and actual sample bytes, requires more than
+  zero and at most 300 seconds, and rejects excess rather than silently
+  clipping the recording. FFmpeg normalization is bounded at 120 seconds.
+- Optional dialogue is nonempty UTF-8 text (maximum 64 KiB, no binary
+  control characters); it is copied into the private temporary directory.
+  Both `pocketSphinx` and `phonetic` are allowed local recognizer choices.
+  The recognizer has a bounded 1–300 second timeout. Subprocess output is
+  discarded; failures identify the stage and exit/timeout without
+  dumping recordings, private paths, or dialogue.
+- The returned JSON must be a regular non-symlink file no larger than
+  2 MiB, with unique JSON fields, finite numeric timestamps, nonempty
+  A–H/X cue intervals, and continuous, ordered coverage from recording
+  start to end. The recognizer's declared duration and final cue end
+  must agree with actual PCM samples to 11 ms (allowing rounded
+  centisecond timestamps). Gaps, overlaps and out-of-range timing fail
+  rather than being manufactured into plausible cues.
+- The published standard Rhubarb-compatible JSON retains the validated
+  timestamps, records actual PCM duration/sample count and recognizer
+  selection, omits private sound-file metadata, and is published atomically
+  to a new path only. Existing files and symlinks are rejected; a
+  concurrent writer cannot be overwritten. Temporary work is cleaned up
+  when the command succeeds or fails.
+- Use the resulting `cues.json` in a normal scene mouth rig, then
+  `python -m anime_engine.lip_bake …` to obtain editable drawing keys.
+  Validation proves file structure and audio timing, not phonetic
+  accuracy; inspect the actual speech/cels and revise as needed.
+
+The regression suite invokes the real Animei CLI with a clearly named
+**fake test executable**, a generated non-speech PCM diagnostic pulse and
+a fixed three-cue result. It checks the exact normalized 8,000 samples,
+dialogue handling, duration coverage, rejection paths, timeout, publication
+and downstream editable cel pixels. This simulates the local recognizer
+interface only. No actual Rhubarb speech recognition was verified for
+the fixture, no downloaded model or remote service was used, and the
+diagnostic must not be presented as recognized speech.

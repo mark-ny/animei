@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.10.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.11.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.11: editable exposure sheets and safer local lip sync
+
+- Author frame-by-frame registered drawings, integer holds, independent expression tracks and animator notes. Retime, insert and duplicate exposures non-destructively; compile and preview real scene frames. See `docs/EXPOSURE_SHEET.md`.
+- Validate local speech input, normalize to bounded verified PCM, time-limit a trusted locally installed Rhubarb executable and strictly validate emitted timed cue JSON before atomically saving. See `docs/ACTING.md`. Integration tests exercise a labeled fake recognizer; a real Rhubarb runtime and recorded-voice recognition test are still required.
+- Profile a native-resolution layered HD multi-shot project and verify actual decoded timing. See `docs/PERFORMANCE.md`; no speedup is claimed where repeated tests disagree.
 
 ## Version 0.10: coordinated performance, visual storyboards and local audio clips
 

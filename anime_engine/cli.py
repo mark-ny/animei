@@ -2,44 +2,16 @@
 from __future__ import annotations
 import argparse
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 from . import __version__
-from .core import Scene, MouthCues, read_json, fail, integer
+from .core import Scene, fail, integer
 from .paint import paint
 from .ora import import_ora
 from .rendering import probe, render, profile, render_project, verify_project_mp4
 from PIL import Image
-
-def run(args,timeout=120):
-    subprocess.run(args,check=True,timeout=timeout,stdin=subprocess.DEVNULL)
-def lipsync(audio,out,rhubarb,dialog=None,recognizer="pocketSphinx"):
-    audio=Path(audio).resolve();out=Path(out).resolve();binary=Path(rhubarb).resolve()
-    if not audio.is_file() or not binary.is_file() or not os.access(binary,os.X_OK):fail("existing audio and verified executable required")
-    if out.exists():fail("output exists")
-    if audio.stat().st_size>64*1024*1024:fail("audio exceeds 64 MiB")
-    meta=probe(audio)
-    if not any(x["codec_type"]=="audio" for x in meta["streams"]):fail("no audio stream")
-    if not 0<float(meta["format"]["duration"])<=300:fail("voice recording must be 0-300 seconds")
-    out.parent.mkdir(parents=True,exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent,prefix=".anime-lipsync-") as folder:
-        wav=Path(folder)/"voice.wav";tmp=Path(folder)/"cues.json"
-        run(["ffmpeg","-nostdin","-v","error","-i",str(audio),"-vn","-ac","1","-ar","16000","-c:a","pcm_s16le",str(wav)])
-        cmd=[str(binary),"-r",recognizer,"-f","json","-o",str(tmp)]
-        if dialog:
-            dialogue=Path(dialog).resolve()
-            if not dialogue.is_file():fail("dialogue must be an existing text file")
-            cmd+=["-d",str(dialogue)]
-        run(cmd+[str(wav)],timeout=300)
-        data=read_json(tmp);cues=MouthCues(data)
-        if not cues.cues:fail("recognizer returned no mouth cues")
-        data["metadata"]={"duration":float(cues.cues[-1][1]),"source":"local Rhubarb","recognizer":recognizer}
-        tmp.write_text(json.dumps(data,indent=2)+"\n")
-        os.link(tmp,out)
-        return {"output":str(out),"cues":len(cues.cues),"duration":data["metadata"]["duration"]}
+from .recognizer import lipsync
 
 def main(argv=None):
     p=argparse.ArgumentParser(prog="macro-anime",description="Animei: lightweight local 2D art, rigging, cel motion and lip sync")
@@ -56,12 +28,12 @@ def main(argv=None):
     q=sub.add_parser("render-project",help="render a validated shot timeline and optional master recording in one MP4");q.add_argument("project");q.add_argument("--out",required=True);q.add_argument("--cache-mib",type=int,default=0)
     q=sub.add_parser("verify-project",help="recheck project output stream timing and full decode");q.add_argument("project");q.add_argument("video")
     q=sub.add_parser("profile",help="time and hash sampled RGBA frames without writing video");q.add_argument("scene");q.add_argument("--cache-mib",type=int,default=0);q.add_argument("--start",type=int,default=0);q.add_argument("--step",type=int,default=1);q.add_argument("--max-frames",type=int,default=120)
-    q=sub.add_parser("lipsync");q.add_argument("audio");q.add_argument("--out",required=True);q.add_argument("--rhubarb",required=True);q.add_argument("--dialog");q.add_argument("--recognizer",choices=["pocketSphinx","phonetic"],default="pocketSphinx")
+    q=sub.add_parser("lipsync");q.add_argument("audio");q.add_argument("--out",required=True);q.add_argument("--rhubarb",required=True);q.add_argument("--dialog");q.add_argument("--recognizer",choices=["pocketSphinx","phonetic"],default="pocketSphinx");q.add_argument("--timeout",type=int,default=300,help="local recognizer timeout in seconds (1-300)")
     a=p.parse_args(argv)
     try:
         if a.command=="paint": result={"output":str(paint(a.document,a.out))}
         elif a.command=="ora-import":result=import_ora(a.document,a.out)
-        elif a.command=="lipsync":result=lipsync(a.audio,a.out,a.rhubarb,a.dialog,a.recognizer)
+        elif a.command=="lipsync":result=lipsync(a.audio,a.out,a.rhubarb,a.dialog,a.recognizer,a.timeout)
         elif a.command=="render-project":result=render_project(a.project,a.out,a.cache_mib)
         elif a.command=="verify-project":result=verify_project_mp4(a.project,a.video)
         else:
