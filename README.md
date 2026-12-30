@@ -4,7 +4,14 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.28.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.29.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.29: local review workbench, asset inspection and keyframe editing
+
+- Inspect actual source alpha, cropped and posed layer passes, pivots and registered contact pins at a chosen scene frame. Selected artwork can be handed off as registered OpenRaster layers; advisory weak-pin flags require artist review. See `docs/ASSET_INSPECTOR.md`.
+- Inspect existing explicit transform keys, create a checksum-bound edit plan, and apply it to a new independent scene with before/after curves and rendered frame comparison. The lockbox example retimes its light without modifying artwork or unrelated channels. See `docs/KEYFRAME_EDIT.md`.
+
+- Build a self-contained, offline, read-only review workbench with a selected or freshly rendered video, shot timeline, frame-addressed playback controls and local review artifacts. Structural video checks and JS event tests pass; actual browser playback and layout were not verified in this release environment. See `docs/WORKBENCH.md`.
 
 ## Version 0.28: registered prop inserts and optional scan-resistant caching
 
