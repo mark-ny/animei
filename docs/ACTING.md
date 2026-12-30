@@ -1088,3 +1088,75 @@ the same bind registration. Output is intentionally frame-authored at
 12 fps for a five-second limited-animation proof. This is full-resolution
 original artwork and measured rigid attachment, not a claim of a full
 studio animation production pipeline.
+
+## Bring a second articulated hand onto a moving mounted prop
+
+Full-canvas artist controls often rotate around drawn shoulder, elbow and
+wrist pivots rather than using the zero-pivot runtime IK representation.
+An artist may compose the primary hand and mount the object first, then
+solve a second hand against a precise point on the mounted object's
+artwork. The `fk_grips` recipe bakes ordinary rotation keys and matches
+both registered grip point and hand orientation.
+
+```json
+{
+  "version": 1,
+  "fk_grips": [
+    {"upper":"left-upper","lower":"left-lower","hand":"left-hand",
+     "follow":{"layer":"compass-control","point":[902,1318]},
+     "hand_point":[228,1264.8],"orientation_offset":-175,"bend":-1,
+     "start_frame":24,"end_frame":66,"fade_in_frames":6,"fade_out_frames":0,
+     "joint_limits":{"upper":[-90,10],"lower":[-105,15],"hand":[-50,55]}}
+  ]
+}
+```
+
+- The authored controls must be in the hierarchy upper→lower→hand,
+  with fixed bind translations equal to their artist pivots and unit
+  local scales. The two segments derive lengths and neutral directions
+  from those pivots (no stretching). Their common higher parent can
+  still translate, rotate or uniformly scale. The source art and
+  weights are unchanged.
+- The independent target layer is evaluated *after* ordinary motion,
+  contact and rigid prop mounts. The local `hand_point` is brought to
+  the actual transformed target point. `orientation_offset` specifies
+  the desired hand angle relative to the prop in degrees; choose the
+  angle from registered artwork, not guessed anatomy. The solver
+  compensates the wrist target for this orientation, selects the
+  explicit ±1 elbow branch, and verifies actual point and angle.
+- The specified local joint-angle limits are checked at every active
+  sample. Unreachable grips fail, including positively weighted fade
+  frames, instead of stretching or clamping the hand. A grip-target
+  dependency cycle or overlap with another controlled chain or an
+  existing runtime IK chain is rejected. A second-hand solve must also
+  leave the earlier mounted object's primary driver and payload-parent
+  chain untouched; otherwise its already baked rigid attachment would
+  become stale.
+- Before/after the interval, original rotation channels remain exactly
+  sampled. Nonzero smooth fade frames blend the authored free-motion
+  rotations into/out of the solved grip; the full contact is guaranteed
+  only in the fully weighted part. Starting after frame zero or
+  releasing before the shot ends requires a fade, avoiding an arbitrary
+  hard switch. Existing authored nonrotation channels are preserved.
+- A maximum of eight independent chains and 80,000 total grip samples
+  are permitted. Ordinary keyframe and scene limits still apply. Use
+  the normal `rigcheck` and visual review to find a folded sleeve,
+  misdrawn grasp or collision; the analytical two-joint solve is not
+  automatic anatomy, object physics or a finger-rig generator.
+
+Original native explorer bilateral demonstration:
+
+```sh
+PYTHONPATH=. python examples/explorer_bilateral_demo.py project/bilateral-scene.json renders/bilateral
+python -m anime_engine rigcheck renders/bilateral/bilateral-scene.json
+python -m anime_engine render renders/bilateral/bilateral-scene.json \
+  --out renders/bilateral/bilateral.mp4
+```
+
+The example requires separately registered original right and left sleeve
+and hand artwork. The first hand rigidly carries the compass; the second
+hand reaches to a different brass-rim landmark and supports it through
+the final presentation, needle/glow reaction and torso weight shift.
+Source art is copied into a new shot; the original scene is not edited.
+It is an intentionally limited-animation, native-HD original character
+calibration rather than a claim of learned whole-body acting.

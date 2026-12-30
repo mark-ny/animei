@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.18.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.19.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.19: registered art revisions, bilateral grip and resource preflight
+
+- Export selected registered artwork and drawing variants as editable OpenRaster layers, then import alpha-preserving revisions into a new independent scene with source checksums, stable drawing identities and untouched asset preservation. See `docs/REGISTERED_ORA.md`.
+- Compile artist-directed secondary hand position and orientation to follow a moving prop using a compatible articulated chain and explicit local limits, complementing a primary grip mount. Original bilateral explorer proof verifies both hands on one compass. See `docs/ACTING.md`.
+- Inspect scene/project decoded source memory and simultaneous overlap workload with a configurable tracked-resource budget, without modifying the source or claiming an exact process RSS guarantee. See `docs/PERFORMANCE.md`.
 
 ## Version 0.18: native-resolution ink, rigid held props and layer passes
 

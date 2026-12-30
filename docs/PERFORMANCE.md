@@ -1039,3 +1039,52 @@ Shared-machine times were 22.45s/26.39s and Python peak RSS
 covered by exact source/PNG tests including independent hidden matte
 comparison, canonical selection order, invalid IDs, scope restrictions,
 verification mismatch and omitted/default legacy metadata.
+
+## Resource preflight (read-only)
+
+Before a long render, inspect the real validated source art rather than infer RAM
+needs from compressed PNG file sizes:
+
+```sh
+python -m anime_engine.preflight shot.json --cache-mib 0
+python -m anime_engine.preflight project.json --scope project --cache-mib 16 --max-tracked-mib 256
+```
+
+The JSON report inventories each unique decoded source (shared layer/cel uses
+counted once per loaded scene), file size, decoded RGBA byte count, alpha bounds,
+layers and bytes outside those bounds. Assets are sorted by largest transparent
+margin first. A large transparent margin is a useful lead for artist review,
+**not a safe automatic crop**: registration, sprite pivots, held cels, skinned
+mesh coordinates, sampling edges and transparency must remain correct. No
+source or renderer is changed.
+
+For each actual half-open timeline interval the report counts simultaneously
+decoded source memory, one full RGBA output surface (three for a dissolve), and
+the full configured cache reservation. Repeated edits of the same scene share
+one decoded source set even during a dissolve; two distinct loaded scene files
+count separately, even if they refer to the same PNGs. The largest interval is
+identified in `peak`; disjoint hard-cut scenes are not summed as simultaneous
+memory. Optional `--max-tracked-mib` checks this specific ledger and prints
+the full JSON even on budget failure (exit 3); malformed scenes and invalid
+arguments exit 2, valid reports within the requested budget exit 0.
+
+This is a planning ledger, **not a total RSS estimate or protective OOM limit**.
+It performs ordinary scene/project validation including full sprite decode.
+It excludes temporary decoder, affine/raster, matte/blend, RGB conversion and
+encoder buffers, Python objects, allocator overhead and FFmpeg's separate
+process. Passing the ledger does not imply the scene fits in a machine's RAM.
+Profile and render a short native preview to measure actual working-set use,
+leave practical headroom, then verify the final output and review motion.
+
+A measured example using the original native 1080×1920 explorer-lift source
+(60 frames at 12 fps) found 22 unique full-canvas asset images:
+182,476,800 decoded RGBA bytes (174.02 MiB), including 160,481,036 bytes
+(153.05 MiB) outside alpha bounding boxes. In a diagnostic two-trim project
+using the same source with a two-frame dissolve, eight rendered frames
+produced a peak ledger of 207,360,000 bytes (197.75 MiB, cache off).
+A 200 MiB ledger limit passed and a 160 MiB limit returned exit 3. The actual
+eight-frame full-resolution MP4 export took 25.22 s on the shared test machine;
+all eight frames decoded correctly, and independent verify passed. Actual
+Python process peak RSS was 290.80 MiB (excluding FFmpeg). The gap illustrates
+why an inventory budget is not a machine-memory guarantee. This test did not
+modify source registration, optimize raster code or assert a speedup.
