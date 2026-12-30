@@ -2,7 +2,7 @@
 
 A project connects independently editable scenes into an original shot order.
 This implementation supports **hard cuts, bounded two-shot dissolves and an
-optional single master recording**. It is not a full NLE, automatic layout tool or voice mixer. Draw and animate each shot normally with
+optional single master recording or explicit PCM clip mix**. It is not a full NLE, automatic layout tool or voice mixer. Draw and animate each shot normally with
 Animei, then trim and assemble those scenes without rewriting their artwork,
 rigs, keyframes or camera. A single frame-accurate integer clock drives cuts.
 
@@ -156,8 +156,8 @@ add one optional top-level field to the manifest:
 
 The path is relative to the project directory, must be normalized and contained
 within it after symlink resolution, and must be an uncompressed mono/stereo
-PCM WAV (8–96 kHz, 1–4 bytes per sample, at most 64 MiB). Absent audio means a
-silent project. Empty/null audio, missing/escaping paths, disguised playlists
+PCM WAV (8–96 kHz, 1–4 bytes per sample, at most 64 MiB). If neither
+`audio` nor `audio_clips` is present, the project is silent. Empty/null audio, missing/escaping paths, disguised playlists
 and truncated recordings are rejected. No downloading or automatic mixing.
 
 Sample zero of the recording is project time zero. Shot trims and reorder
@@ -180,7 +180,70 @@ renderer uses one H.264 video stream and one 48 kHz AAC audio stream; the
 verifier checks both streams' zero-start and duration, fully decodes all
 video frames and confirms contiguous decoded audio timestamps/sample counts.
 The MP4's presentation clock controls the end of playback (AAC may decode
-up to 1023 trailing pad samples). No per-shot audio mixing or crossfading.
+up to 1023 trailing pad samples). For multiple authored audio clips, use the
+separate explicit mixer below rather than attaching audio to individual shots.
+
+## Explicit project audio clip mixer
+
+For multiple authorized local recordings, replace the optional master field
+with an `audio_clips` array. The modes are mutually exclusive; no recording is
+discarded silently. Use this version-1 manifest field as a starting point:
+
+```json
+"audio_clips": [
+  {"id":"speech","file":"sound/speech.wav","start":2,"end":14,
+   "timeline_start":1,"gain":0.5,"fade_in":2,"fade_out":3},
+  {"id":"effect","file":"sound/effect.wav","start":1,"end":14,
+   "timeline_start":7,"gain":0.5,"fade_in":2,"fade_out":2}
+]
+```
+
+- `start` / `end`: half-open source trim **in frames at the project FPS**;
+  `timeline_start`: first project frame of the clip. The timeline end is
+  `timeline_start + end - start`. Source and timeline boundaries use the
+  nearest 48 kHz sample, no speed stretching. At fractional sample/frame
+  ratios the independently rounded spans may differ by one sample; that
+  one sample is trimmed or zero-padded at the clip tail.
+- Source files must be 48 kHz 16-bit uncompressed PCM WAV (one or two channels;
+  each file ≤64 MiB). Convert other authorized recordings to that format
+  before importing. Mono duplicates to left/right; stereo remains stereo.
+  Paths are normalized local names within the project root; symlink aliases,
+  disguised playlists, missing/truncated/unsupported inputs are rejected.
+- `gain` defaults to 1, may range from 0 to 1, and is a linear amplitude
+  multiplier (0 explicitly mutes that clip). Active clips' gains may sum to
+  at most 1, even during fades; lower each overlapping clip's gain to leave
+  headroom. No automatic normalization, gain pumping or limiter.
+- `fade_in` and `fade_out` are optional integer durations in project frames
+  (zero by default), each at most two seconds and together no longer than
+  the clip. They linearly ramp sample amplitude from exact zero to full gain
+  or the reverse, with no added time. A clip may fade across a visual dissolve.
+- Use 1–8 clips, at most 128 MiB unique source files and 600 aggregate source
+  seconds within the existing 300-second total project duration. All clips
+  must fit the project after shot trims/dissolves; edits that shorten the
+  timeline past a clip are rejected until its explicit placement is updated.
+  Clip timing stays timeline-relative during visual edits.
+- The renderer streams clip blocks into one temporary stereo PCM WAV,
+  cleans it after rendering, then uses the existing strict AAC verification.
+  Gaps are actual silence. Checkpoints and portable bundles include every
+  referenced clip source and preserve their placement/fades.
+
+Edit a new copy of the manifest to add or adjust clips, and validate/export
+using the existing CLI:
+
+```sh
+python examples/project_audio_mix_demo.py renders/clip-mix
+python -m anime_engine.timeline validate renders/clip-mix/project.json
+python -m anime_engine render-project renders/clip-mix/project.json --out renders/clip-mix/proof.mp4
+python -m anime_engine verify-project renders/clip-mix/project.json renders/clip-mix/proof.mp4
+```
+
+The example uses original neutral diagnostic noise, not music. Validation
+and export reports give normalized source/timeline sample ranges and fade
+lengths, as well as the aggregate video/audio decode checks. Programmatically
+`Project.audio` is `None` (silent), a path (master), or a tuple of immutable
+`AudioClip` objects (mix). `Project.audio_clips` is empty in legacy projects.
+Mixing does not infer syllable timestamps, lip-sync or automatic audio
+ducking, convert source files, or manage recording rights.
 
 ## Deliberate bounds and limitations
 
@@ -201,7 +264,7 @@ up to 1023 trailing pad samples). No per-shot audio mixing or crossfading.
   its already decoded artwork. No hidden frame resampling, speed remapping,
   optical interpolation, arbitrary compositing, nesting or mixed FPS.
 - A source scene with audio is rejected rather than silently dropping or
-  misaligning its narration. Use a pre-recorded local project master as above,
+  misaligning its narration. Use a pre-recorded local project master or explicit clip mix as above,
   or the separate scene workflow for verified recorded speech.
 - This demonstration verifies real scene artwork, source trims and shot-aware
   cuts. It is an original neutral engineering storyboard, not a claim of

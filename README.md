@@ -4,7 +4,14 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.9.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.10.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.10: coordinated performance, visual storyboards and local audio clips
+
+- Compile shared performance cues with anticipatory and delayed facial expressions synchronized to editable body poses, retaining independently authored blinks. See `docs/ACTING.md` and `examples/performance_cue_demo.py`.
+- Review actual timeline frames as paginated contact sheets with source-frame references, dissolve weights and editable planning notes. See `docs/STORYBOARD.md` and `python -m anime_engine.storyboard --help`.
+- Mix up to eight explicitly trimmed and positioned local PCM clips with bounded gains and fades, preserving exact project timing and portable backup closure. See `docs/TIMELINE.md` and `examples/project_audio_mix_demo.py`. Legacy single master audio remains supported.
+- These are local artist-directed engineering features, not automatic visual generation, automatic acting or speech recognition.
 
 ## Version 0.9: grounded gait, portable project bundles and cross-shot dissolves
 

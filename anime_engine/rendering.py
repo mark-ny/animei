@@ -381,12 +381,16 @@ def render(scene, path, cache_mib=0):
                 "-pix_fmt", "rgb24", "-s", f"{scene.width}x{scene.height}",
                 "-r", str(scene.fps), "-i", "pipe:0"]
         recording = scene.audio
+        audio_path = recording
+        if getattr(scene, "audio_clips", ()):
+            from .audio_mixer import write_mix
+            audio_path = write_mix(scene, Path(folder) / "mix.wav")
         if recording:
             # Project masters are validated as PCM WAV; force that demuxer
             # and file-only access so a disguised playlist is never opened.
             if getattr(scene, "audio_input_format", None) == "wav":
                 args += ["-xerror", "-protocol_whitelist", "file", "-f", "wav"]
-            args += ["-i", str(recording)]
+            args += ["-i", str(audio_path)]
         args += ["-map", "0:v:0"]
         if scene.audio:
             # The recording is a contiguous local sample stream positioned
@@ -446,6 +450,8 @@ def render_project(manifest, path, cache_mib=0):
     result["shots"] = _project_shot_report(project)
     if transitions := project.transition_report():
         result["dissolves"] = transitions
+    if project.audio_clips:
+        result["audio_clips"] = [clip.summary() for clip in project.audio_clips]
     return result
 
 
@@ -471,4 +477,6 @@ def verify_project_mp4(manifest, path):
                 shots=_project_shot_report(project))
     if transitions := project.transition_report():
         result["dissolves"] = transitions
+    if project.audio_clips:
+        result["audio_clips"] = [clip.summary() for clip in project.audio_clips]
     return result

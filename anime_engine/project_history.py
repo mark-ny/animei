@@ -84,9 +84,10 @@ def _fingerprint(project):
             if path in paths and paths[path] != stamp:
                 fail("scene dependency changed during validation; retry")
             paths[path] = stamp
-    if project.audio is not None:
-        path = Path(project.audio)
-        paths.setdefault(path, _stamp(path))
+    for path, stamp in project.audio_dependency_stamps().items():
+        if path in paths and paths[path] != stamp:
+            fail("audio dependency changed during validation; retry")
+        paths[path] = stamp
     if len(paths) > MAX_DEPENDENCIES:
         fail("checkpoint dependency count exceeds limit")
     result = {}
@@ -173,6 +174,14 @@ def _read_record(path):
             _relative(shot["scene"])
             seen.add(shot["id"])
             previous = shot
+        if "audio_clips" in manifest:
+            if "audio" in manifest:
+                fail("checkpoint audio and audio_clips are mutually exclusive")
+            from .audio_mixer import normalize_rows
+            frame_count = sum(row["end"] - row["start"] - row.get("dissolve", 0)
+                              for row in manifest["shots"])
+            for clip in normalize_rows(manifest["audio_clips"], fps, frame_count):
+                _relative(clip["file"])
         total = 0
         for name, item in dependencies.items():
             _relative(name)

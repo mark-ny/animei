@@ -1,9 +1,9 @@
 """Frame-exact local shot timelines and non-destructive manifest editing.
 
 This module assembles hard cuts and optional bounded two-shot dissolves,
-not arbitrary compositing or audio mixing. Each shot refers to an
+not arbitrary compositing. Each shot refers to an
 ordinary, independently editable scene.
-An optional local master recording remains anchored to project time zero.
+A local master recording or a bounded frame-aligned PCM clip mix may accompany the timeline.
 """
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ import wave
 from PIL import Image
 
 from .core import MAX_FILE, MAX_FRAMES, MAX_TOTAL_PIXELS, Scene, fail, integer, read_json, local_file
+from .audio_mixer import validate_clips, check_sources
 
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_MASTER_AUDIO_BYTES = 64 * 1024 * 1024
@@ -146,8 +147,10 @@ class Project:
         self.root = self.path.parent
         data = read_manifest(self.path)
         if (not isinstance(data, dict) or
-                not {"version", "canvas", "shots"} <= set(data) <= {"version", "canvas", "shots", "audio"}):
-            fail("project requires version, canvas and shots, optionally audio")
+                not {"version", "canvas", "shots"} <= set(data) <= {"version", "canvas", "shots", "audio", "audio_clips"}):
+            fail("project requires version, canvas and shots, optionally audio or audio_clips")
+        if "audio" in data and "audio_clips" in data:
+            fail("audio and audio_clips are mutually exclusive")
         integer(data["version"], "project version", 1, 1)
         canvas = data["canvas"]
         if not isinstance(canvas, dict) or set(canvas) != {"width", "height", "fps"}:
@@ -159,6 +162,7 @@ class Project:
         self._audio_name = data.get("audio")
         self._audio_path = None
         self._audio_stamp = None
+        self._audio_clips = ()
         if "audio" in data:
             # Resolve and check before/after reading the WAV header; recheck
             # the same identity before use by the encoder.
@@ -230,6 +234,8 @@ class Project:
         self._source_stamps = stamps
         self.frames = cursor
         self.duration = cursor / self.fps
+        if "audio_clips" in data:
+            self._audio_clips = validate_clips(self.root, data["audio_clips"], self.fps, self.frames)
         self._active_scene = None
         self._active_path = None
         self._overlap_scene = None
@@ -238,7 +244,15 @@ class Project:
     audio_input_format = "wav"
 
     @property
+    def audio_clips(self):
+        check_sources(self.root, self._audio_clips)
+        return self._audio_clips
+
+    @property
     def audio(self):
+        """None for silence, a Path for a legacy master, or a tuple of PCM clips."""
+        if self._audio_clips:
+            return self.audio_clips
         if self._audio_path is None:
             return None
         path = _local_path(self.root, self._audio_name, suffix=".wav",
@@ -246,6 +260,13 @@ class Project:
         if path != self._audio_path or _stamp(path) != self._audio_stamp:
             fail("project master audio changed after validation; reopen project")
         return path
+
+    def audio_dependency_stamps(self):
+        if self._audio_clips:
+            return {clip.path: clip.stamp for clip in self.audio_clips}
+        if self.audio is not None:
+            return {self._audio_path: self._audio_stamp}
+        return {}
 
     def _load_checked(self, path):
         try:
@@ -255,7 +276,7 @@ class Project:
         if scene.size != self.size or scene.fps != self.fps:
             fail(f"shot scene canvas/FPS mismatch: {path.name}")
         if scene.audio is not None:
-            fail(f"shot scene has audio; project timelines require silent scenes and may use a single master track: {path.name}")
+            fail(f"shot scene has audio; project timelines require silent scenes and may use a master track or explicit clip mix: {path.name}")
         return scene
 
     def _dependency_stamps(self, scene):
@@ -359,7 +380,9 @@ class Project:
         data = {"version": 1,
                 "canvas": {"width": self.width, "height": self.height, "fps": self.fps},
                 "shots": [shot.manifest_row() for shot in self.shots]}
-        if self.audio is not None:
+        if self._audio_clips:
+            data["audio_clips"] = [clip.manifest_row() for clip in self.audio_clips]
+        elif self.audio is not None:
             data["audio"] = self._audio_name
         return data
 
@@ -370,6 +393,8 @@ class Project:
                 "shots": [shot.summary() for shot in self.shots]}
         if transitions := self.transition_report():
             result["dissolves"] = transitions
+        if self._audio_clips:
+            result["audio_clips"] = [clip.summary() for clip in self.audio_clips]
         return result
 
     def write_edited(self, target, *, trim=None, order=None, dissolve=None):

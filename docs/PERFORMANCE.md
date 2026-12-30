@@ -306,8 +306,8 @@ export report records these ranges explicitly; scene transforms and cels are
 evaluated at original source frame time, not shifted to the beginning of a
 trim. All included scenes must be silent. A scene with an audio
 asset is rejected rather than silently discarding it. This version supports
-hard cuts, bounded two-shot dissolves and a single optional master recording,
-not multi-track audio, per-shot rate changes, or resumable rendering.
+hard cuts, bounded two-shot dissolves and a master recording or explicit
+clip mixer, not per-shot rate changes or resumable rendering.
 
 Original neutral two-shot diagnostic:
 
@@ -433,3 +433,58 @@ checkpoint round-trip, invalid/overlapping lengths and combined source
 budget rejection, and a real MP4 decoded at every frame with master pulses
 crossing both overlap boundaries. No external model, paid service, or
 copyrighted music is involved.
+
+
+## Bounded frame-aligned audio clip mixing
+
+The optional clip mixer accepts up to eight local 48 kHz signed PCM16 WAVs
+with explicit source frame trim, timeline placement, fixed gains and short
+linear fades. It uses blocks of at most 4,096 stereo sample frames; sources
+are read in bounded blocks and the mixer writes temporary stereo PCM directly
+to disk, never capturing the full decoded PCM in Python. At 300 seconds the
+temporary WAV is about 57.6 MB (54.9 MiB), removed with the render staging
+directory. Source storage is bounded to 128 MiB across unique files, and clip
+work is bounded to 600 aggregate seconds. Fixed concurrent gain sum ≤1
+prevents intentional sample clipping. No DSP resampling, dynamic limiting,
+compression or automatic loudness normalization is introduced in the mixer;
+the pre-existing AAC export path normalizes sample rate/timestamps afterward.
+
+Original reproducible CLI proof:
+
+```sh
+python examples/project_audio_mix_demo.py renders/clip-mix
+python -m anime_engine render-project renders/clip-mix/project.json --out renders/clip-mix/proof.mp4 --cache-mib 1
+python -m anime_engine verify-project renders/clip-mix/project.json renders/clip-mix/proof.mp4
+```
+
+A neutral original mono noise clip with gain 0.5 extends over project samples
+[4,000,52,000), with 8,000 / 12,000-sample fade-in/out. An independent original
+right-only stereo clip with gain 0.5 extends [28,000,80,000), with 8,000 samples
+at each fade. Both intersect the visual dissolve [32,000,48,000) samples
+(frames 8–11 at 12 FPS). A separate analytic calculation using source PCM
+and explicit indices/weights matched all 80,000 stereo sample pairs of the
+written mix **exactly**, peak absolute sample 23,584/32,768. Raw mix creation
+plus validation took 0.192 s in this shared-machine short diagnostic.
+
+A 360×640 12 FPS CLI MP4 decoded 20/20 video frames and verified 80,000
+presentation audio samples (1.6667 s); 80,896 decoded AAC samples include
+896 trailing pad samples. Decoded right/left RMS in the 0.80–0.90 s overlap
+was 7,814/5,364 (reflecting the secondary right-only source); after the primary
+ended (1.25–1.35 s), right remained 5,910 while left was exactly silent.
+Initial fade-in increased left RMS from 1,540 (0.11–0.14 s) to 5,818
+(0.30–0.40 s); final right fade decreased 5,910 to 1,495 (1.61–1.64 s).
+Both channels were exactly silent before the clips began (0–0.06 s).
+Decoded stereo persisted on both sides of each dissolve boundary, consistent
+with the independently verified PCM clock. AAC is lossy and the broadband
+diagnostic RMS is lower than input; tests compare actual decoded windows,
+not claim byte-identical AAC sound. Observed encode+verify 1.96 s, Python
+process peak RSS 27.785 MiB, usual cache peak 921,600 bytes (not FFmpeg memory).
+This is a short local proof, not a 300-second throughput guarantee.
+
+Regression checks a full 72,000-sample stereo mix against independent analytic
+fade/gain calculations, 29 FPS fractional rounding and nonzero source trim,
+strict rejection of malformed/truncated/escaping/unsupported WAVs and edits
+which would truncate a placed clip, clip preservation through checkpoints
+and portable archive restoration with byte-identical remixed WAV, and actual
+decoded AAC gain/fade behavior across visual transitions. Legacy single-master
+WAV and silent projects retain their existing export paths.

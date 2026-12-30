@@ -80,7 +80,7 @@ def compile_acting(scene, recipe):
     Optional contact pins are baked into existing IK target tracks.
     Drawn eyelid states are compiled to frame-aligned held cels.
     """
-    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts", "blinks", "gait"}, "acting recipe")
+    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts", "blinks", "gait", "performance"}, "acting recipe")
     if recipe.get("version") != 1:
         fail("acting recipe version must be 1")
     scene = copy.deepcopy(scene)
@@ -111,6 +111,19 @@ def compile_acting(scene, recipe):
             fail(f"{name}: animate the skin's bones, not its layer")
 
     beats = _array(recipe.get("beats", []), "beats", 2000)
+    schedules = {}
+    if "performance" in recipe:
+        from .performance import expand_performance
+        extra, schedules = expand_performance(recipe["performance"], layers, fps, frames)
+        # Existing authored beats still must be ordered. Do not silently sort
+        # invalid input or exceed the ordinary beat budget.
+        for i, beat in enumerate(beats):
+            _mapping(beat, "beat")
+            at = number(beat.get("at"), "beat at", 0, duration)
+            if i and at <= beats[i-1]["at"]:
+                fail("beats must have strictly increasing times")
+        beats = sorted([*beats, *extra], key=lambda beat:beat["at"])
+        _array(beats, "combined beats", 2000)
     pose_keys = {}
     last_beat = -1
     for beat in beats:
@@ -205,6 +218,9 @@ def compile_acting(scene, recipe):
     from .gait import gait_contacts
     explicit = _array(recipe.get("contacts", []), "contacts", 128)
     bake_contacts(scene, [*explicit, *gait_contacts(recipe.get("gait"), fps, frames)])
+    for name, cels in schedules.items():
+        layers[name].pop("asset")
+        layers[name]["cels"] = cels
     _bake_blinks(layers, recipe.get("blinks", []), frames, fps)
     return scene
 
@@ -217,9 +233,12 @@ def compile_file(scene_path, recipe_path, output_path):
         fail("compiled scene must be beside its source scene so relative assets are preserved")
     if output_path == scene_path or output_path.exists() or output_path.is_symlink():
         fail("choose a new output path distinct from the source scene")
-    Scene(scene_path)
+    original = Scene(scene_path)
     recipe = read_json(recipe_path)
     data = compile_acting(read_json(scene_path), recipe)
+    source_sizes = {name: original.ids[name]["asset"].size
+                    for name in recipe.get("performance", {}).get("states", {})}
+    del original
     encoded = json.dumps(data, indent=2).encode("utf-8")
     if len(encoded)>MAX_FILE:
         fail("compiled scene exceeds 32 MiB")
@@ -232,6 +251,11 @@ def compile_file(scene_path, recipe_path, output_path):
         for item in recipe.get("blinks", []):
             if len({image.size for _, image in compiled.ids[item["layer"]]["cels"]}) != 1:
                 fail(f"{item['layer']}: blink artwork must have matching dimensions")
+        if "performance" in recipe:
+            for name in recipe["performance"]["states"]:
+                cels = compiled.ids[name].get("cels", [])
+                if cels and any(image.size != source_sizes[name] for _, image in cels):
+                    fail(f"{name}: performance artwork must have matching dimensions")
         os.link(temp, output_path)
     finally:
         if temp is not None:

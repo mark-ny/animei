@@ -443,3 +443,72 @@ The reusable original robot rig performs four alternating lateral steps,
 with authored pelvis shifts, small rises, arm counter-swing and a quiet
 settle. This is an engineering calibration, not a finished anime performance
 or an automatic walking generator.
+
+## Coordinate expressive face drawings with physical performance cues
+
+A single frame-anchored cue can schedule an existing named pose together
+with independent face drawing anticipations and follow-through. This
+avoids re-keying brows and mouth when the associated gesture moves in
+time. Keep the cel artwork separately editable. For example, a greeting
+pose reaches its destination at frame 26, while its eyebrow lift starts
+six frames earlier and the smile follows six frames later:
+
+```json
+{
+  "version": 1,
+  "poses": {"greet": {"head": {"rotation": -4}, "wave": {"rotation": 5}}},
+  "performance": {
+    "states": {
+      "Brows neutral": {"alert": "brows-alert.png"},
+      "Mouth rested": {"smile": "mouth-smile.png"}
+    },
+    "cues": [
+      {"frame": 26, "pose": "greet", "blend_frames": 14,
+       "cels": {
+         "Brows neutral": {"state": "alert", "offset_frames": -6},
+         "Mouth rested": {"state": "smile", "offset_frames": 6}
+       }}
+    ]
+  }
+}
+```
+
+- Register existing static, separately drawn expression layers with named
+  local artwork files. Their original asset is visible by default. Register
+  the original path as a named rest state if subsequent cues restore it.
+  An expression holds until its next scheduled drawing. Repeated identical
+  substitutions are compressed; no crossfade or generated face is implied.
+- Cue frames are strictly increasing integers within the shot (zero-based).
+  A named pose is optional, and `blend_frames` gives its lead-in duration.
+  Each cue may independently set several cel states, each with an integer
+  offset up to ±120 frames. Times are resolved as frame + offset. Out-of-shot
+  cues, two events on the same layer/frame, and unknown state names fail.
+  Retiming a cue relative to the shot automatically retimes all its attached
+  expression events, preserving their offsets. This doesn't retime existing
+  independent blink, contact or audio tracks.
+- The compiler merges pose cues with ordinary `beats`, still applying all
+  existing overlap and channel checks. It emits ordinary pose keys and held
+  cels, and can coexist with separate blink layers, contact/gait and actual
+  speech cues. It refuses conflicting cel schedules on the same layer, and
+  refuses overwriting a speech-driven mouth, existing cel layer, or mesh.
+- File compilation verifies every emitted expression drawing matches its
+  original asset dimensions (including a replacement at frame 0). Artwork
+  alignment, believable deformation, anatomy and emotional communication
+  remain art direction tasks.
+- Limits: 100 layers, 32 states per layer, 999 cue events, normal 2,000
+  combined pose-beat and 1,000 cel-track limits. No remote services,
+  speech recognition or synthesis are used.
+
+Run the original 4.5-second silent notice/smile/wave/settle calibration:
+
+```sh
+PYTHONPATH=. python examples/performance_cue_demo.py renders/performance
+python -m anime_engine.acting renders/performance/base.json renders/performance/performance.json --out renders/performance/scene.json
+python -m anime_engine validate renders/performance/scene.json
+python -m anime_engine render renders/performance/scene.json --out renders/performance/proof.mp4
+```
+
+Its eyebrow lift, head tilt, delayed smile, two hand waves, two independent
+blink events and final relief are authored from original neutral artwork.
+It is a stylized engineering illustration with only a few held drawings,
+not automatic lip-sync, speech-driven expression, or finished animation.
