@@ -729,3 +729,79 @@ lean, pause blinks, a reflective look and a quiet return. The artwork
 is an original stylized bust calibration; it has limited flat cel
 poses, no human voice-over, and no claims of phonetic accuracy or
 professional actor-quality performance.
+
+## Artist-drawn motion arcs and articulated in-betweens
+
+An artist can specify an entire control channel as cubic Hermite spans, with
+a value and shared tangent at each chosen frame. Unlike a chain of independent
+ease-in/ease-out moves, an intermediate nonzero tangent preserves direction
+and velocity across adjoining spans. The compiler checks continuous extrema
+and speeds before sampling ordinary editable frame keys.
+
+```json
+{
+  "version": 1,
+  "inbetweens": [
+    {"layer":"right-upper","channel":"rotation",
+     "limits":[-70,15],"max_speed":150,
+     "knots":[
+       {"frame":0,"value":0},
+       {"frame":10,"value":8},
+       {"frame":20,"value":-20,"velocity":-100},
+       {"frame":30,"value":-58},
+       {"frame":120,"value":-58}
+     ]}
+  ]
+}
+```
+
+- Knots are strictly increasing integer frame numbers and must cover frame
+  zero through the shot end instant (one beyond the last rendered frame).
+  Values use the normal transform channel unit; `velocity` is in that
+  unit **per second**, zero when omitted. The first and last velocities
+  must be zero so the artist's boundary poses can be held.
+- Each intermediate knot has a single shared velocity for incoming and
+  outgoing cubic spans; this makes the design C1-continuous. Angle values
+  are explicit unwrapped degrees: the compiler never guesses a shorter
+  rotation or flips a joint.
+- The declared inclusive `limits` and positive absolute `max_speed`
+  are checked at analytic extrema of each continuous polynomial, not
+  only at rendered frames. A between-frame overshoot or excessive speed
+  fails with the interval number; revise the tangents, timing or artist
+  limits rather than silently clipping the trajectory.
+- After validation, curves are sampled at every frame boundary into normal
+  linear-interpolated scene keys. This preserves the existing renderer
+  format; the baked runtime is piecewise linear between frames, not a new
+  subframe Hermite evaluator. Recompile when changing frame rate.
+- Multiple nonconflicting channels can be authored on the same layer.
+  Refuses overwriting any existing sparse key or pose/secondary channel,
+  IK-controlled rotation, or x/y target track that a contact/gait would
+  later replace. Other artwork, eye/lip drawing switches, sound, and
+  channels remain editable and unchanged. These are local channel limits,
+  not a skeletal anatomical or collision solver. FK contacts still require
+  deliberate geometric authoring and review.
+- Limits: up to 128 curves, up to 1,000 knots per curve, and maximum 10,000
+  total keys per layer including the unchanged existing channels. Split
+  long shots, and independently check silhouette and limb contacts.
+
+The paired original explorer rig can demonstrate these controls without
+changing the underlying layered artwork:
+
+```sh
+PYTHONPATH=. python examples/explorer_acting_demo.py project/explorer-scene.json renders/explorer \
+  --eyes '{"neutral":"eyes-neutral.png","right":"eyes-look-right.png","left":"eyes-look-left.png","half":"eyes-half.png","closed":"eyes-closed.png"}' \
+  --hand '{"relaxed":"hand-relaxed.png","half":"hand-half.png","open":"hand-open.png"}'
+python -m anime_engine render renders/explorer/explorer-acting-scene.json \
+  --out renders/explorer/explorer-wave.mp4
+```
+
+The five-second original demonstration uses registered layered explorer
+art, shoulder anticipation, a raised bent elbow, a repeated wrist wave,
+separate relaxed/half/open hand cels, independent gaze/blink art, and a
+chest-contact settle. The final wrist pose is geometrically authored at
+a chest-relative point on the torso and held, rather than pretending
+free-form FK channels are an IK contact solver. The example copies
+referenced art into a separate shot folder and reports actual transformed
+wrist drift. This is a controlled original illustration; it does not
+implement 3D anatomy, cloth/finger deformation, collision detection or
+automatic acting.

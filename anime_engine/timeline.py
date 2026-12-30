@@ -24,6 +24,7 @@ from PIL import Image
 
 from .core import MAX_FILE, MAX_FRAMES, MAX_TOTAL_PIXELS, Scene, fail, integer, read_json, local_file
 from .audio_mixer import validate_clips, check_sources
+from .compositing import premultiplied_dissolve
 
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_MASTER_AUDIO_BYTES = 64 * 1024 * 1024
@@ -32,7 +33,7 @@ MAX_PROJECT_SECONDS = 300
 # Bound the validation work while permitting several detailed source scenes.
 MAX_PROJECT_SOURCE_PIXELS = 256_000_000
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
-_SHOT_KEYS = {"id", "scene", "start", "end", "dissolve"}
+_SHOT_KEYS = {"id", "scene", "start", "end", "dissolve", "dissolve_alpha"}
 
 
 def _unique_object(items):
@@ -119,6 +120,7 @@ class Shot:
     timeline_start: int
     timeline_end: int
     dissolve: int = 0
+    dissolve_alpha: str = "straight"
 
     @property
     def frames(self):
@@ -128,6 +130,8 @@ class Shot:
         row = {"id": self.id, "scene": self.scene, "start": self.start, "end": self.end}
         if self.dissolve:
             row["dissolve"] = self.dissolve
+            if self.dissolve_alpha != "straight":
+                row["dissolve_alpha"] = self.dissolve_alpha
         return row
 
     def summary(self):
@@ -186,7 +190,7 @@ class Project:
         for row in raw:
             if (not isinstance(row, dict) or
                     not {"id", "scene"} <= set(row) <= _SHOT_KEYS):
-                fail("shot requires id and scene, optionally start/end/dissolve")
+                fail("shot requires id and scene, optionally start/end/dissolve/dissolve_alpha")
             ident = row["id"]
             if not isinstance(ident, str) or not _ID.fullmatch(ident) or ident in ids:
                 fail("shot id must be unique and match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -213,6 +217,11 @@ class Project:
             end = integer(row.get("end", source_frames), f"shot {ident} end", start + 1, source_frames)
             overlap = integer(row.get("dissolve", 0), f"shot {ident} dissolve",
                               0, min(120, 2 * self.fps))
+            alpha_mode = row.get("dissolve_alpha", "straight")
+            if alpha_mode not in ("straight", "premultiplied") or not isinstance(alpha_mode, str):
+                fail("dissolve_alpha must be straight or premultiplied")
+            if "dissolve_alpha" in row and not overlap:
+                fail("dissolve_alpha requires a positive dissolve")
             if overlap:
                 if not shots:
                     fail("first shot cannot have a dissolve")
@@ -226,7 +235,7 @@ class Project:
             stop = timeline_start + end - start
             if stop > min(MAX_FRAMES, MAX_PROJECT_SECONDS * self.fps):
                 fail("project exceeds 300 seconds or 18000 frames")
-            shots.append(Shot(ident, scene_path, row["scene"], start, end, timeline_start, stop, overlap))
+            shots.append(Shot(ident, scene_path, row["scene"], start, end, timeline_start, stop, overlap, alpha_mode))
             cursor = stop
         self.shots = tuple(shots)
         self._ends = tuple(shot.timeline_end for shot in shots)
@@ -367,13 +376,16 @@ class Project:
         second = self._overlap_scene.frame(
             sources[1][1], patch_cache=patch_cache
             if self._active_scene is self._overlap_scene else None)
+        if sources[1][0].dissolve_alpha == "premultiplied":
+            return premultiplied_dissolve(first, second, sources[1][2])
         return Image.blend(first, second, float(sources[1][2]))
 
     def transition_report(self):
         return [{"outgoing": self.shots[n-1].id, "incoming": shot.id,
                  "timeline_start": shot.timeline_start,
                  "timeline_end": shot.timeline_start + shot.dissolve,
-                 "frames": shot.dissolve}
+                 "frames": shot.dissolve,
+                 **({"alpha_mode": shot.dissolve_alpha} if shot.dissolve_alpha != "straight" else {})}
                 for n, shot in enumerate(self.shots) if shot.dissolve]
 
     def manifest(self):
@@ -397,12 +409,14 @@ class Project:
             result["audio_clips"] = [clip.summary() for clip in self.audio_clips]
         return result
 
-    def write_edited(self, target, *, trim=None, order=None, dissolve=None):
+    def write_edited(self, target, *, trim=None, order=None, dissolve=None, dissolve_alpha=None):
         """Atomically save a new same-directory manifest. Never overwrite.
 
         trim is (shot_id, start, end) in *source* frames, not global frames.
         order is a permutation of all existing shot IDs. dissolve is
-        (incoming shot_id, frames). Invalid reorders/trim lengths reject
+        (incoming shot_id, frames); optional dissolve_alpha selects the alpha
+        interpolation mode of a positive dissolve. Removing a dissolve removes
+        the mode. Invalid reorders/trim lengths reject
         rather than silently shortening/removing dissolves. This does not modify
         sources or this Project object; reopen the saved manifest to work on it.
         """
@@ -413,11 +427,24 @@ class Project:
             if ident not in by_id:
                 fail(f"unknown shot: {ident}")
             by_id[ident].update(start=start, end=end)
+        if dissolve_alpha is not None and dissolve is None:
+            fail("dissolve alpha mode requires a dissolve edit")
         if dissolve is not None:
             ident, frames = dissolve
             if ident not in by_id:
                 fail(f"unknown shot: {ident}")
             by_id[ident]["dissolve"] = integer(frames, "dissolve frames", 0, min(120, 2*self.fps))
+            if frames == 0:
+                if dissolve_alpha is not None:
+                    fail("dissolve alpha mode requires a positive dissolve")
+                by_id[ident].pop("dissolve_alpha", None)
+            elif dissolve_alpha is not None:
+                if dissolve_alpha not in ("straight", "premultiplied"):
+                    fail("dissolve alpha mode must be straight or premultiplied")
+                if dissolve_alpha == "straight":
+                    by_id[ident].pop("dissolve_alpha", None)
+                else:
+                    by_id[ident]["dissolve_alpha"] = dissolve_alpha
         if order is not None:
             if len(order) != len(by_id) or set(order) != set(by_id):
                 fail("order must contain every existing shot id exactly once")
@@ -465,6 +492,8 @@ def preview(project, index, target):
         result["sources"] = [{"shot_id": source.id, "source_frame": frame,
                               "weight": str(weight)}
                              for source, frame, weight in sources]
+        if sources[1][0].dissolve_alpha != "straight":
+            result["dissolve_alpha"] = sources[1][0].dissolve_alpha
     return result
 
 
@@ -487,6 +516,7 @@ def main(argv=None):
         elif name == "dissolve":
             command.add_argument("--shot", required=True)
             command.add_argument("--frames", type=int, required=True)
+            command.add_argument("--alpha-mode", choices=("straight", "premultiplied"))
     args = parser.parse_args(argv)
     try:
         project = Project(args.project)
@@ -498,7 +528,8 @@ def main(argv=None):
             result = project.write_edited(args.out,
                 trim=(args.shot, args.start, args.end) if args.command == "trim" else None,
                 order=args.order if args.command == "reorder" else None,
-                dissolve=(args.shot, args.frames) if args.command == "dissolve" else None)
+                dissolve=(args.shot, args.frames) if args.command == "dissolve" else None,
+                dissolve_alpha=args.alpha_mode if args.command == "dissolve" else None)
         print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, KeyError, TypeError, IndexError, RuntimeError) as exc:

@@ -176,15 +176,19 @@ class SequenceSource:
 
     def mapping(self, index):
         absolute = self.start + index
+        mode = {}
         if self.scope == "scene":
             sources = [{"scene": self.path.name, "source_frame": absolute, "weight": "1"}]
         else:
+            contributors = self.source.frame_sources(absolute)
             sources = [{"shot_id": shot.id, "scene": shot.scene,
                         "source_frame": frame, "weight": str(weight)}
-                       for shot, frame, weight in self.source.frame_sources(absolute)]
+                       for shot, frame, weight in contributors]
+            if len(contributors) == 2 and contributors[1][0].dissolve_alpha != "straight":
+                mode = {"dissolve_alpha": contributors[1][0].dissolve_alpha}
         return {"file": _frame_file(index), "index": index,
                 "timeline_frame": absolute, "time": {"numerator": index, "denominator": self.fps},
-                "sources": sources}
+                "sources": sources, **mode}
 
 
 def _write_png(frame, path, remaining):

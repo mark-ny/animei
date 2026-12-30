@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.13.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.14.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.14: articulated part authoring, controlled motion arcs and alpha-correct dissolves
+
+- Author registered independently drawn limb/hand/face parts with explicit control pivots, adjacent joint anchors, editable depth and hand/expression variants. Compile a normal scene; the original explorer example is fully reproducible. See `docs/RIG_PARTS.md`.
+- Compile artist-authored cubic Hermite motion curves to editable per-frame transform keys with continuous mathematical angle/speed constraints. An integrated original five-second gesture proof uses the registered explorer rig; it demonstrates connected articulated motion, not automatic anatomical deformation. See `docs/ACTING.md`.
+- Opt into premultiplied-alpha cross-dissolves for transparent project frames, maintaining legacy output unless selected. Verify exact rational RGBA interpolation and transparent PNG source mapping; intentional overlapping-image dissolve remains. See `docs/TIMELINE.md` and `docs/PERFORMANCE.md`.
 
 ## Version 0.13: dialogue-anchored acting, pose libraries and transparent export
 

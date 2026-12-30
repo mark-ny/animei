@@ -108,8 +108,10 @@ resampled.
 
 For an overlap of N frames, the incoming weight at overlap index k is
 (k+1)/(N+1), while the outgoing weight is its complement. Both source
-clocks advance every frame. The engine blends rendered RGBA values with
-straight linear weights in the stored color space. It is not optical flow,
+clocks advance every frame. By default the engine retains the original
+straight-channel RGBA blend in the stored color space. An opt-in
+premultiplied-alpha mode below corrects color interpolation of transparent
+pixels without changing source mapping or duration. Neither is optical flow,
 a linear-light color grade, a mask effect or a camera interpolation.
 
 An absent or zero dissolve remains the original pixel-identical hard cut.
@@ -138,6 +140,49 @@ the overlap ranges. `shot_at(index)` still returns the first/outgoing source
 during a blend; `frame_sources(index)` returns all (shot, source frame,
 exact Fraction weight) tuples. An overlap preview reports both source
 frames and weights.
+
+### Opt-in premultiplied-alpha dissolve
+
+For transparent scenes intended for compositing, add the optional mode to
+the **incoming** shot with a positive dissolve:
+
+```json
+{"id":"lantern-detail","scene":"detail/scene.json","start":4,"end":28,
+ "dissolve":6,"dissolve_alpha":"premultiplied"}
+```
+
+Or edit a new manifest:
+
+```sh
+python -m anime_engine.timeline dissolve project.json --shot lantern-detail --frames 6 --alpha-mode premultiplied --out alpha-edit.json
+```
+
+With incoming rational weight n/d, let outgoing weight be m/d with
+m = d-n. For straight source RGBA channels C₁,A₁ and C₂,A₂, the exact
+weighted alpha numerator is Q = mA₁+nA₂. Each output straight color
+channel is (mA₁C₁+nA₂C₂)/Q, output alpha is Q/d. Quantize once to the nearest
+8-bit integer, half up; quantized-zero-alpha pixels are transparent black.
+The math uses the exact weighted alpha, not the already-rounded output alpha.
+For example, fading opaque red into transparent black at half weight
+gives (255,0,0,128), not a darkened (127,0,0,127). Over an opaque background
+the result agrees with weighted source premultiplied colors up to normal
+output quantization. This corrects transparent-edge darkening; overlapping
+visible source objects still intentionally overlap during a dissolve.
+
+Omitting `dissolve_alpha`, or explicitly selecting `straight`, preserves
+the existing byte-identical legacy blend. Opt-in may differ even for fully
+opaque inputs because it uses explicit nearest-integer rounding. Change
+back using `--alpha-mode straight`; `--frames 0` removes both dissolve and
+mode. A mode without a positive dissolve is invalid. Trim/reorder,
+checkpoints and portable bundles retain the incoming shot's selected mode.
+Frame source weights and positions are unchanged. Project summaries,
+review exports and PNG frame records report the opt-in mode.
+
+Inputs and PNG output are still **straight/unassociated RGBA**. The mode
+describes the calculation, not a different PNG alpha format. The integer
+math is in the stored channel space, not linear-light color management;
+use PNG sequences for alpha interchange (ordinary MP4 does not retain
+transparency).
 
 Project master audio remains anchored to timeline time zero, not to either
 shot. Adding an overlap shortens the authored presentation and therefore
@@ -335,12 +380,13 @@ authored scene backgrounds; use scenes with transparent canvas color
 frame is still an RGBA PNG with alpha 255 everywhere; the report tells
 you how many frames actually contain nonopaque pixels.
 
-Project dissolve PNGs reproduce the existing renderer's straight-channel
-RGBA interpolation exactly. They are not a new premultiplied-alpha-aware
-crossfade. Overlapping transparent character images may show the original
-mixed/ghosted appearance; for a different alpha-compositing transition,
-export the separate scene sequences and perform that transition in your
-compositor rather than expecting the PNG exporter to change source pixels.
+Project dissolve PNGs reproduce the selected renderer mode exactly.
+With no mode field the legacy straight-channel interpolation is unchanged;
+for transparent-edge color-correct interpolation select
+`dissolve_alpha: "premultiplied"` on the incoming shot as documented above.
+Both modes preserve intentional overlap of visible character images, and
+both export straight RGBA. For different transition choreography or color
+management, compose separate scene sequences in your external editor.
 
 The manifest includes ordered `frame_000000.png`, `frame_000001.png`, ...
 names, exact FPS, canvas size, half-open source range, relative frame time

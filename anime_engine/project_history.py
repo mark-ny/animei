@@ -168,6 +168,10 @@ def _read_record(path):
                     type(shot.get("dissolve", 0)) is not int or not 0 <= shot.get("dissolve", 0) <= min(120, 2 * fps)):
                 fail("invalid checkpoint shot")
             overlap = shot.get("dissolve", 0)
+            mode = shot.get("dissolve_alpha", "straight")
+            if (not isinstance(mode, str) or mode not in ("straight", "premultiplied") or
+                    "dissolve_alpha" in shot and not overlap):
+                fail("invalid checkpoint dissolve alpha mode")
             if (previous is None and overlap or overlap >= shot["end"] - shot["start"] or
                     previous is not None and previous.get("dissolve", 0) + overlap >= previous["end"] - previous["start"]):
                 fail("invalid checkpoint dissolve overlap")

@@ -470,7 +470,8 @@ def _project_shot_report(project):
     return [
         dict(id=shot.id, source_start=shot.start, source_end=shot.end,
              timeline_start=shot.timeline_start, timeline_end=shot.timeline_end,
-             **({"dissolve": shot.dissolve} if shot.dissolve else {}))
+             **({"dissolve": shot.dissolve} if shot.dissolve else {}),
+             **({"dissolve_alpha": shot.dissolve_alpha} if shot.dissolve_alpha != "straight" else {}))
         for shot in project.shots
     ]
 

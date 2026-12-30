@@ -677,3 +677,63 @@ project source/dissolve maps, explicit video-only audio metadata, output
 byte/pixel/frame budgets, exclusive directory publication even if a target
 appears unexpectedly, and rejection of symlink paths, extra files,
 tampered index mappings and changed PNG pixels.
+
+
+## Opt-in premultiplied-alpha cross-dissolve
+
+For transparent-image interpolation, the new `dissolve_alpha:
+"premultiplied"` mode uses exact rational frame weights and integer
+premultiplied-alpha/color sums, unassociating with the exact weighted
+alpha before a single nearest-integer (half-up) quantization. It processes
+at most 64 output rows per scratch block and retains the existing two-shot
+source/caching limits. No full float raster, external model or extra
+dependency is used by the renderer. This is an opt-in correctness mode,
+not a speedup; all existing/default straight-channel dissolve frames
+remain byte-identical. The output PNG retains normal straight RGBA,
+and ordinary MP4 still discards alpha.
+
+Reproduce on the previous cycle's original native-HD transparent art:
+
+```sh
+python examples/rgba_sequence_demo.py renders/alpha-dissolve
+python -m anime_engine.timeline dissolve renders/alpha-dissolve/project.json --shot close --frames 4 --alpha-mode premultiplied --out renders/alpha-dissolve/premul.json
+python -m anime_engine.png_sequence export renders/alpha-dissolve/premul.json --scope project --start 8 --end 14 --out renders/alpha-dissolve/premul-png --cache-mib 16
+python -m anime_engine.png_sequence verify renders/alpha-dissolve/premul.json --scope project --start 8 --end 14 --out renders/alpha-dissolve/premul-png --cache-mib 16
+python -m anime_engine.preview render renders/alpha-dissolve/premul.json --start 8 --end 14 --divisor 2 --out renders/alpha-dissolve/preview.mp4 --cache-mib 16
+python -m anime_engine.preview verify renders/alpha-dissolve/premul.json --start 8 --end 14 --divisor 2 --out renders/alpha-dissolve/preview.mp4
+```
+
+The actual 1080×1920 sequence [8,14) decoded 6/6 RGBA frames including all
+four dissolve frames, independently verified, 1,395,764 PNG bytes
+(1,398,873 with timeline index). All 8,294,400 native pixels across the four
+overlap frames matched an independent vectorized integer reference
+computed directly from the original source-scene renders. The diagnostic
+used NumPy for reference comparison only; the production compositor remains
+Pillow + Python integer arithmetic.
+
+Against the ideal unquantized weighted premultiplied source composite over
+opaque backgrounds, measured RGB absolute channel error for 4,512,081
+intermediate-alpha samples per background was:
+
+| Background | Legacy straight-channel MAE | Premultiplied MAE | Maximum old / new |
+| --- | ---: | ---: | ---: |
+| Navy (16,24,32) | 20.3063 | 0.00762 | 62 / 1 |
+| Cream (243,233,212) | 20.3538 | 0.01556 | 62 / 1 |
+| Teal (80,125,139) | 20.3280 | 0.01487 | 62 / 1 |
+
+The new result removes the erroneous attenuation of color where a
+contributor's alpha fades, within unavoidable 8-bit quantization. The
+comparison montage still shows both intended wide/close images overlapping.
+This is correct cross-dissolve color behavior in the stored channel space,
+not object motion interpolation or removal of artistic ghosting.
+
+The half-resolution MP4 review independently decoded 6/6 frames at 12 FPS
+(540×960, 0.5s), with the same overlap range and opt-in mode reported.
+Observed render+verification 7.38s, peak Python RSS 63.566 MiB, optional
+cache peak 4,012,800 bytes (not FFmpeg RAM), for this short shared-machine
+diagnostic only. The MP4 is not an alpha proof; the verified RGBA PNG
+sequence and independent composites are. Regressions include exact small
+RGBA values, hidden RGB in transparent pixels, random rational reference
+and alternate-background composites across scratch blocks, invalid modes,
+legacy pure-frame parity, original source weights, edit/preview/sequence
+metadata and checkpoint/bundle round trips.
