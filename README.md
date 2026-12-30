@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.27.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.28.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.28: registered prop inserts and optional scan-resistant caching
+
+- Original independent medium and close-up lockbox drawings with registered grips, wrist anchors and rotating dial. Both art sizes support non-destructive registered OpenRaster revision; a three-shot cause/effect example verifies explicit mapped cut landmarks and a continuous hand turn, with the box remaining closed. See `docs/LOCKBOX_INSERT.md` and `docs/ACTING.md`.
+- Opt into `ANIMEI_CACHE_SCAN_RESISTANT=1` with an explicit positive cache budget to limit cyclical eviction of recently accessed immutable source buffers. Existing default is unchanged. Measured source conversion work was reduced on the tested native layered scene, with exact raw and encoded parity; timings and total process memory vary. See `docs/PERFORMANCE.md`.
 
 ## Version 0.27: editable face lighting layers and scene revision review
 

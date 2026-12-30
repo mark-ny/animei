@@ -17,6 +17,9 @@ from PIL import Image
 from .core import fail, integer
 
 
+SOURCE_PROTECT_ACCESSES = 128
+
+
 class PatchCache:
     """One scene per cache; source images must remain immutable while rendering.
 
@@ -40,12 +43,22 @@ class PatchCache:
         self.source_window_hits = self.source_window_conversions = 0
         self.source_pixels_converted = self.source_pixels_avoided = 0
         self.scene = None
+        policy = os.environ.get("ANIMEI_CACHE_SCAN_RESISTANT", "0")
+        if policy not in ("0", "1"):
+            fail("ANIMEI_CACHE_SCAN_RESISTANT must be 0 or 1")
+        self.scan_resistant = policy == "1"
+        self.source_clock = 0
+        # One timestamp per resident source; no growing history or extra pixel pool.
+        self.source_touches = {}
+        self.source_pressure_bypasses = self.patch_pressure_bypasses = 0
 
     def bind(self, scene):
         if self.scene is not scene:
             self.entries.clear()
             self.recent_patches.clear()
             self.opaque_sources.clear()
+            self.source_touches.clear()
+            self.source_clock = 0
             self.bytes = 0
             self.scene = scene
 
@@ -58,15 +71,48 @@ class PatchCache:
     def _put(self, key, value, image):
         size = image.width * image.height * 4
         if size > self.budget:
-            return
-        if key in self.entries:
-            self.bytes -= self.entries.pop(key)[1]
-        while self.entries and (self.bytes + size > self.budget or len(self.entries) >= 128):
-            self.bytes -= self.entries.popitem(last=False)[1][1]
-            self.evictions += 1
+            return False
+        if self.scan_resistant and self.scene is not None:
+            # Don't evict any resident buffers unless the entire admission can
+            # fit. Protect hot source conversions across cyclic layer scans;
+            # stale sources and ordinary patches are still reclaimable.
+            old = self.entries.get(key)
+            trial_bytes = self.bytes - (old[1] if old else 0)
+            trial_count = len(self.entries) - bool(old)
+            victims = []
+            for candidate, (_, victim_bytes) in self.entries.items():
+                if trial_bytes + size <= self.budget and trial_count < 128:
+                    break
+                if candidate == key:
+                    continue
+                touched = self.source_touches.get(candidate)
+                if touched is not None and self.source_clock - touched < SOURCE_PROTECT_ACCESSES:
+                    continue
+                victims.append(candidate)
+                trial_bytes -= victim_bytes
+                trial_count -= 1
+            if trial_bytes + size > self.budget or trial_count >= 128:
+                if key[0] == "source":
+                    self.source_pressure_bypasses += 1
+                else:
+                    self.patch_pressure_bypasses += 1
+                return False
+            if old:
+                self.bytes -= self.entries.pop(key)[1]
+            for victim in victims:
+                self.bytes -= self.entries.pop(victim)[1]
+                self.source_touches.pop(victim, None)
+                self.evictions += 1
+        else:
+            if key in self.entries:
+                self.bytes -= self.entries.pop(key)[1]
+            while self.entries and (self.bytes + size > self.budget or len(self.entries) >= 128):
+                self.bytes -= self.entries.popitem(last=False)[1][1]
+                self.evictions += 1
         self.entries[key] = (value, size)
         self.bytes += size
         self.peak_bytes = max(self.bytes, self.peak_bytes)
+        return True
 
     def get_patch(self, key):
         value = self._get(("patch", key))
@@ -92,7 +138,9 @@ class PatchCache:
                 self.patch_bypasses += 1
                 return
             self.recent_patches.pop(key)
-            self.patch_admissions += 1
+            if self._put(("patch", key), (image, dest), image):
+                self.patch_admissions += 1
+            return
         self._put(("patch", key), (image, dest), image)
 
     def _opaque(self, source):
@@ -145,6 +193,9 @@ class PatchCache:
             from .affine import source_window
             box = source_window(source,self.scene.bboxes.get(id(source)))
         key = ("source",id(source)) if box is None else ("source",id(source),box)
+        managed = self.scan_resistant and self.scene is not None and id(source) in getattr(self.scene, "bboxes", {})
+        if managed:
+            self.source_clock += 1
         premul = self._get(key)
         if premul is None:
             self.source_misses += 1
@@ -158,6 +209,8 @@ class PatchCache:
         else:
             self.source_hits += 1
             if box is not None:self.source_window_hits+=1
+        if managed and key in self.entries:
+            self.source_touches[key] = self.source_clock
         if crop is not None:
             # Keep the exact premultiply/unpremultiply rounding for
             # translucent artwork; never crop straight RGBA in this case.
@@ -179,7 +232,11 @@ class PatchCache:
                     patch_oversize=self.patch_oversize,
                     recent_patch_keys=len(self.recent_patches),
                     integer_crops=self.integer_crops, opaque_crops=self.opaque_crops,
-                    opacity_checks=self.opacity_checks, opacity_keys=len(self.opaque_sources))
+                    opacity_checks=self.opacity_checks, opacity_keys=len(self.opaque_sources),
+                    scan_resistant=self.scan_resistant,
+                    source_pressure_bypasses=self.source_pressure_bypasses,
+                    patch_pressure_bypasses=self.patch_pressure_bypasses,
+                    source_protection_keys=len(self.source_touches))
 
 
 def make_cache(mib):

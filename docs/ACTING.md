@@ -1408,3 +1408,29 @@ pixel comparison of the artist-painted light changes; it is not an
 identical-action A/B comparison against the earlier dialogue or map-point
 story. All source art remains local and the example refuses to overwrite
 a nonempty output directory.
+
+### Matched multi-shot mechanical action
+
+`examples/explorer_lockbox_demo.py` uses an independently drawn native
+medium portrait and a separately inked lockbox insert. The story is
+silent and deliberately small: inspect the box, grip and rotate its
+brass knob, see the mechanical indicator and seam illuminate, then
+return to the explorer's relieved response. The case itself is closed;
+the gesture and indicator suggest unlocking, not a simulated opening.
+
+The authored right-hand grip is constrained to the exact knob contact
+point and rotates together with the dial; the support hand holds the
+same case. Both shots use one source frame clock. The insert magnifies
+the registered box by exactly three with artist-specified translation;
+the first hard cut happens during real knob motion, the second after
+the detent settles. The existing continuity checker validates the
+shared scene-space grip, bezel and support anchors and a rotating
+off-center marker, including one-step velocity at each cut. The
+existing shot-match checker independently fits three-plus non-collinear
+screen-projected fixed landmarks at the shared boundary instant,
+allowing different camera framing without inventing new geometry.
+
+All timing, rotation, art exposures and camera edits remain editable;
+there is no physical collision, torque or material simulation. The
+example exports a three-trim project and refuses to overwrite an
+existing nonempty proof folder.

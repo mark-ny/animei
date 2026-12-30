@@ -1454,3 +1454,133 @@ hits, 12 evictions and 132 patch hits. Its Python process peak RSS was
 276.926 MiB, excluding FFmpeg. This is measured renderer/cache behavior
 on original local source art, not a guarantee about a different
 workstation or a claim of human artistic approval.
+
+### Optional scan-resistant source-cache admission
+
+A dense layered scene can have more active premultiplied source buffers
+than the selected cache budget, even with transparent-tail affine windows.
+If the same layers are visited in the same order every frame, ordinary LRU
+may evict the earliest sources just before they are needed again. Use the
+`profile` source miss/hit, conversion pixel and eviction counters to diagnose
+this; a large cache with zero source hits is not evidence of reuse.
+
+For this specific pattern, try a separate opt-in policy:
+
+```sh
+# Baseline windowed LRU at the same explicit cache budget
+ANIMEI_AFFINE_WINDOW=1 ANIMEI_CACHE_SCAN_RESISTANT=0 \
+  python -m anime_engine profile shot.json --cache-mib 64 --start 36 --max-frames 12
+# Scan-resistant admission, no budget increase
+ANIMEI_AFFINE_WINDOW=1 ANIMEI_CACHE_SCAN_RESISTANT=1 \
+  python -m anime_engine profile shot.json --cache-mib 64 --start 36 --max-frames 12
+# Optional actual render (choose a fresh output)
+ANIMEI_AFFINE_WINDOW=1 ANIMEI_CACHE_SCAN_RESISTANT=1 \
+  python -m anime_engine render shot.json --cache-mib 64 --out shot-guarded.mp4
+```
+
+The flag is `0` by default; a cache with no positive `--cache-mib` is
+still disabled. It is independent of the affine window flag; use `0`
+for ordinary full-source conversion if desired. The exact transformed
+source and patch keys, Pillow sampling, opacity and compositing are
+unchanged. Only admission/eviction order changes.
+
+The policy protects a resident, scene-owned source conversion while its last
+access remains within the preceding 128 managed source-transform accesses.
+A new source or repeated patch is admitted only if enough unprotected
+LRU entries can be reclaimed to fit the **existing** shared byte budget and
+128-entry cap. If not, it renders normally without retention; it does not
+partially evict useful buffers on a failed admission. Stale source entries
+become eligible for eviction after 128 intervening managed accesses, and
+all source-protection metadata is discarded at scene rebinding. There is
+at most one access timestamp per resident immutable source, not an extra
+pixel pool or unbounded history. Unbound direct callers keep ordinary LRU.
+
+This is an intentionally simple scan-resistant policy, not a global optimal
+cache: early frequently used sources can take precedence over later costly
+ones, and a phase change can briefly bypass or delay the new working set
+until old sources age. Exact patch admissions can be blocked under hot-source
+pressure. Measure the actual scene; disable it when the baseline already
+has useful patch reuse or better throughput. The cache counters
+`source_pressure_bypasses` and `patch_pressure_bypasses` show those admission
+refusals, and `source_protection_keys` remains within the entry cap. Source
+conversion counts include misses that were rendered without retention.
+Neither pixel budget nor protection metadata is a total-process RSS or
+host-memory guarantee.
+
+Measured native example (original 5-second layered-light character scene from
+the v0.27 proof, scene JSON SHA-256
+`7a681e291ca8c2b302f0d71ab5e93e5e4803db4bf58a7a10610086723569ce26`):
+12 consecutive frames `[36,48)` at 1080×1920 and 24 fps. Fresh processes
+with no cache, ordinary 64 MiB full-source LRU, 64 MiB windowed LRU and 64
+MiB windowed scan resistance all produced native RGBA SHA-256
+`64e97db95666e0b93359443045ee63ebb7fbbff86298b037fae52a11064a8ea4`.
+In three repeated samples the counters were exactly reproducible:
+
+| Mode | Source hits / misses | Evictions | Input pixels converted | Peak retained bytes |
+|---|---:|---:|---:|---:|
+| Full-source LRU (one sample) | 0 / 228 | 217 | 400,125,600 | 67,020,000 |
+| Windowed LRU | 0 / 228 | 213 | 257,967,636 | 66,864,892 |
+| Windowed + scan-resistant | 172 / 56 | 0 | 90,168,203 | 62,074,412 |
+
+The scan-resistant policy bypassed retention on 36 source misses and kept
+20 recent source entries. That is 65.0% fewer source conversion input pixels
+than windowed LRU for these frames, without increasing the selected cache
+budget. No patch hits occurred in either mode for this moving camera.
+
+Actual wall times (three alternating fresh-process runs with other shared
+engineering workloads present) were 24.845/21.102/19.851 seconds windowed
+versus 20.741/16.736/41.561 guarded. Timing was mixed and the last sample
+ran during additional full-render work; **no general speed-up is claimed**.
+The corresponding Python peak RSS observations were 365.168–365.301 MiB
+versus 364.391–364.492 MiB, while the uncached sample was lower at 305.809
+MiB. Do not equate the improvement in conversion counts or retained bytes
+with a reduction in total memory or render time. The guard trades bounded
+retention and fewer repeat conversions against potential admission pressure.
+
+A separate actual 3-shot native v0.28 candidate source (medium, separately
+composed close insert, then medium reaction; cuts at frames 40 and 80)
+was sampled around both cuts: `[37,43)` and `[77,83)`. The twelve
+individual RGBA hashes and aggregate
+`2bdcad0ea759c248e74b5a8baa2b8b3c86116910c47da95ed1b08f6db1e7842c`
+matched independently uncached, windowed 64 MiB, and windowed + guarded
+64 MiB. At both actual cross-scene rebindings, the previous cache's retained
+bytes, source-protection key count and access clock returned to zero before
+loading/using the new scene; the return to the original medium scene started
+fresh rather than retaining obsolete caches.
+
+In that one sample the guard cut source input conversion pixels from
+143,668,266 to 70,740,115 (50.76% fewer), increased source hits from 22 to
+97, and reduced evictions from 120 to 18. Patch hits were 24 versus 27.
+The retained peak was the same 67,097,892 bytes, under the 67,108,864-byte
+budget. Guarded elapsed time was *worse* in the shared environment (43.997
+seconds versus 32.099); Python RSS was also higher (415.613 versus 410.582
+MiB, with uncached 347.598 MiB). This establishes source-work reduction and
+correct reset behavior, not a universal runtime or memory improvement.
+
+Complete original layered-light scene CLI proof: with the guard and 64 MiB
+cache, all 120 native H.264 frames decoded at 1080×1920/24 fps (5 seconds,
+no audio). The MP4 was byte-identical to the independently generated
+ordinary baseline MP4, SHA-256
+`824722f1dde08afcb5a26e4c59c920e75dfa72f5d08b42566b0471087019b1d9`.
+Independent raw RGB decode of both files produced 746,496,000 bytes each
+with the same SHA-256
+`08c37ee17b2acb3852bc9bbcf95c8a5698566b258cc6f5a9ff7a16a38f0277b6`.
+The complete guarded render recorded 1,744 source hits, 372 misses, 129
+evictions, 128 patch hits, and 657,985,300 input conversion pixels; compared
+with the previous windowed-only full render's 2,504,427,816 conversion
+pixels, this is 73.7% fewer source pixels converted. Its retained peak
+was 67,106,648 of 67,108,864 bytes, with 16 protection records at finish.
+The guarded runtime (332.05 s) and Python process RSS (371.781 MiB) were
+observed under shared load; no broad speed or total memory claim follows.
+
+Separate from H.264 encoding, two independently launched `profile` runs
+hashed all 120 uncompressed RGBA frames. Uncached ordinary rendering and
+windowed + guarded 64 MiB both gave exactly
+`ee01fb182180f412e543ea3913a3a30f92938c849b7747c1d8e038daf7bb92a1`.
+The guarded raw run reproduced the same 1,744/372 source hit/miss totals
+and 657,985,300 conversion pixel count as the complete MP4 run. Uncached
+raw elapsed 424.176 s/RSS 304.973 MiB; guarded 230.400 s/RSS 368.891 MiB.
+These complete raw runs had different concurrent workload conditions, so
+the elapsed difference is an observation, not an attributable speed claim;
+the exact byte parity, cache ledger and reduced conversion-work counters
+are the reproducible evidence.
