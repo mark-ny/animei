@@ -965,3 +965,77 @@ each blend mode, random exact rational-reference scene tests,
 multi-block offsets and source immutability, the vector scratch cap,
 actual optional import failure, and full Scene rendering parity against
 scalar fallback. No changed visual output or new installation requirement.
+
+
+## Explorer layer-pass proof and rejected cache admission prototype
+
+Profiled the original integrated explorer setup scene from the previous
+editorial fixture (640×800 authored art, 24 FPS, articulated 80-triangle
+sleeve and moving camera) directly at 1536×1920 output. A uniform scene-root
+scale of 2.4 and identically scaled camera translations preserve the
+authored composition; this is a high-resolution scene-space render,
+not natively redrawn HD source art or an upscaled final video. Eight sampled
+frames (12–33, step 3) showed 12.085s cProfile total, 8.942s in rigid
+affine transform C calls, .997s mesh rasterization and .971s image
+conversion. The 16 MiB cache encountered 112 source misses, zero hits,
+104 evictions. Many source files are full-canvas sparse sprites.
+
+A prototype protected recently used source buffers from repeated scans.
+It reliably halved the source misses to 56, added 56 hits and eliminated
+104 evictions at the same cache budget, with exact RGBA hash
+`270f435dd74cbb0a1db496088beed854526fd66d74a2fbe9d88868e5d16286a0`.
+However same-fixture reversed-order raster timings were inconsistent:
+prototype 13.768/18.619s vs exact base 14.712/15.098s; process CPU
+14.766/19.572 vs 15.928/16.066s; observed Python peak RSS around 152.7 vs
+160.6 MiB. There was no repeatable end-to-end time benefit. Therefore the
+cache prototype was **reverted** and the original rendering/cache behavior
+remains the default. Do not infer a speedup from cache counters alone.
+
+Instead the PNG sequence exporter now supports explicit scene-layer
+selection and a separately requested hidden matte-only pass. This is an
+artist interchange/review tool, not a raster optimization. Selected
+passes render native frame geometry, world/camera transforms, opacity,
+matte dependencies and authored layer order, and retain all verified
+RGBA output/byte/frame limits. Full sequence export and ordinary MP4
+paths are unchanged.
+
+Actual direct-HD explorer pass selection, using the same setup scene:
+```sh
+python -m anime_engine.png_sequence export hd-setup.json --scope scene --start 12 --end 16 --layer backdrop-far --layer backdrop-mid --layer desk-back --out background-png
+python -m anime_engine.png_sequence export hd-setup.json --scope scene --start 12 --end 16 --layer legs --layer torso-art --layer left-arm-art --layer head-art --layer eyes-art --layer brows-art --layer mouth-art --layer prop-glow --layer prop --layer sleeve-art --layer hand-art --transparent-canvas --out character-png
+python -m anime_engine.png_sequence export hd-setup.json --scope scene --start 12 --end 16 --layer foreground-desk --transparent-canvas --out foreground-png
+```
+
+Run the same command with `verify` instead of `export` to regenerate
+and verify every selected RGBA frame. The actual 1536×1920 proof yielded
+four verified frames per selection: 1,796,967 background PNG bytes
+(no transparent pixels), 4,202,133 character/prop PNG bytes (all frames
+with alpha), and 659,597 foreground PNG bytes (all frames with alpha).
+The first character frame had 1,842,624 zero-alpha, 187,313
+intermediate-alpha, and 919,183 opaque pixels. Independent compositing
+of background, character and foreground passes with normal alpha-over
+matched the ordinary scene to maximum 1 channel level, mean absolute
+RGB error .000566–.000621/255 across those four frames (normal 8-bit
+grouping quantization, not an exact regrouping guarantee). The visual
+review checked the transparent character/prop on navy and cream, the
+separate desk pass, and the reassembled versus full shot.
+
+A separate native 1080×1920 runtime-lighting fixture verified three
+hidden silhouette matte frames ([5,8), exact RGBA independently
+compared to the same visible source raster). The pass is explicit
+and does not expose hidden mattes in normal rendering:
+
+```sh
+python examples/runtime_matte_demo.py renders/matte-review
+python -m anime_engine.png_sequence export renders/matte-review/scene.json --scope scene --start 5 --end 8 --matte-layer silhouette --out renders/matte-review/matte-png
+```
+
+The independently rendered full-scene HD MP4 review range [12,18)
+from original base and final implementation both verified six decoded
+1536×1920 frames at 24 FPS. MP4 bytes matched exactly, SHA-256
+`73fd5114e2b5a185adc88e3ae6dd405a0e6e9f9cb864a46c73f8e1d39f788a16`.
+Shared-machine times were 22.45s/26.39s and Python peak RSS
+143.926/143.191 MiB; no speed claim. The selected-layer feature is
+covered by exact source/PNG tests including independent hidden matte
+comparison, canonical selection order, invalid IDs, scope restrictions,
+verification mismatch and omitted/default legacy metadata.

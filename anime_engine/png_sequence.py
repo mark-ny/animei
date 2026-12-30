@@ -115,7 +115,7 @@ def _decoded_png(root, name, size, remaining):
 
 class SequenceSource:
     """Read-only source view carrying an explicit half-open frame range."""
-    def __init__(self, source, scope, start, end, transparent_canvas=False):
+    def __init__(self, source, scope, start, end, transparent_canvas=False, layers=None, matte_layer=None):
         self.path = _canonical_existing(source)
         before = _stamp(self.path)
         if scope not in ("scene", "project"):
@@ -124,9 +124,33 @@ class SequenceSource:
             fail("transparent-canvas must be a boolean")
         if transparent_canvas and scope != "scene":
             fail("transparent-canvas is scene-only; project export preserves authored RGBA")
+        if layers is not None and matte_layer is not None:
+            fail("choose either selected visible layers or one hidden matte pass")
+        if scope != "scene" and (layers is not None or matte_layer is not None):
+            fail("layer passes require scene scope")
         self.scope = scope
-        self.transparent_canvas = bool(transparent_canvas)
+        self.transparent_canvas = bool(transparent_canvas or matte_layer is not None)
         self.source = Scene(self.path) if scope == "scene" else Project(self.path)
+        self.layer_ids = None
+        self.matte_layer = matte_layer
+        if layers is not None:
+            if (not isinstance(layers, (list,tuple)) or not 1 <= len(layers) <= 100 or
+                    not all(isinstance(i,str) and i for i in layers) or len(set(layers)) != len(layers)):
+                fail("layer selection requires unique drawable scene layer ids")
+            for ident in layers:
+                row = self.source.ids.get(ident)
+                if row is None or not any(key in row for key in ("asset","mouths","cels")):
+                    fail("layer selection requires existing drawable layer ids")
+                if row.get("matte_only"):
+                    fail("hidden matte-only layer requires an explicit matte pass")
+            wanted = set(layers)
+            # Canonical visible z/list order, not the command's argument order.
+            self.layer_ids = tuple(row["id"] for row in self.source.layers if row["id"] in wanted)
+        elif matte_layer is not None:
+            if (not isinstance(matte_layer,str) or
+                    not self.source.ids.get(matte_layer,{}).get("matte_only")):
+                fail("matte pass requires one existing hidden matte-only layer")
+            self.layer_ids = (matte_layer,)
         if _stamp(self.path) != before:
             fail("sequence source changed during validation")
         self.stamps = {self.path: before}
@@ -160,18 +184,24 @@ class SequenceSource:
             fail("sequence source changed during export; reopen project")
 
     def header(self):
-        return {"format": FORMAT, "source_scope": self.scope, "source": self.path.name,
+        result = {"format": FORMAT, "source_scope": self.scope, "source": self.path.name,
                 "size": list(self.size), "fps": self.fps,
                 "range": {"start": self.start, "end": self.end},
                 "frame_count": self.frames, "duration": self.frames / self.fps,
                 "pixel_format": "RGBA8", "alpha_mode": "straight",
                 "background_mode": "transparent_canvas" if self.transparent_canvas else "authored",
                 "audio_exported": False, "source_audio_present": bool(self.source.audio)}
+        if self.layer_ids is not None:
+            result["layer_selection"] = {"mode": "hidden_matte" if self.matte_layer is not None else "visible_layers",
+                                         "ids": list(self.layer_ids)}
+        return result
 
     def frame(self, index, cache):
         absolute = self.start + index
         if self.scope == "scene":
-            return self.source.frame(absolute, transparent=self.transparent_canvas, patch_cache=cache)
+            return self.source.frame(absolute, layer_ids=self.layer_ids,
+                                     transparent=self.transparent_canvas, patch_cache=cache,
+                                     show_matte_only=self.matte_layer is not None)
         return self.source.frame(absolute, patch_cache=cache)
 
     def mapping(self, index):
@@ -200,9 +230,9 @@ def _write_png(frame, path, remaining):
     return writer.count
 
 
-def export_sequence(source, output, *, scope, start, end, transparent_canvas=False, cache_mib=0):
+def export_sequence(source, output, *, scope, start, end, transparent_canvas=False, cache_mib=0, layers=None, matte_layer=None):
     target = _new_directory(output)
-    view = SequenceSource(source, scope, start, end, transparent_canvas)
+    view = SequenceSource(source, scope, start, end, transparent_canvas, layers, matte_layer)
     cache = make_cache(cache_mib)
     rows = []
     total = 0
@@ -255,9 +285,9 @@ def _read_index(root):
     return manifest, len(payload)
 
 
-def verify_sequence(source, output, *, scope, start, end, transparent_canvas=False, cache_mib=0):
+def verify_sequence(source, output, *, scope, start, end, transparent_canvas=False, cache_mib=0, layers=None, matte_layer=None):
     root = _canonical_existing(output, directory=True)
-    view = SequenceSource(source, scope, start, end, transparent_canvas)
+    view = SequenceSource(source, scope, start, end, transparent_canvas, layers, matte_layer)
     stored, index_size = _read_index(root)
     header = view.header()
     if (not isinstance(stored, dict) or set(stored) != set(header) | {"frames", "png_bytes"} or
@@ -305,12 +335,16 @@ def main(argv=None):
         p.add_argument("--end", type=int, required=True)
         p.add_argument("--out", required=True)
         p.add_argument("--transparent-canvas", action="store_true")
+        selection = p.add_mutually_exclusive_group()
+        selection.add_argument("--layer", action="append", dest="layers", help="select drawable scene layer id (repeatable)")
+        selection.add_argument("--matte-layer", help="export exactly one hidden matte-only layer over transparency")
         p.add_argument("--cache-mib", type=int, default=0)
     args = parser.parse_args(argv)
     try:
         action = export_sequence if args.command == "export" else verify_sequence
         result = action(args.source,args.out,scope=args.scope,start=args.start,end=args.end,
-                        transparent_canvas=args.transparent_canvas,cache_mib=args.cache_mib)
+                        transparent_canvas=args.transparent_canvas,cache_mib=args.cache_mib,
+                        layers=args.layers,matte_layer=args.matte_layer)
         print(json.dumps(result,indent=2))
         return 0
     except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError, EOFError) as exc:

@@ -290,8 +290,16 @@ class Scene:
         if patch_cache is not None:patch_cache.put_patch(key,moved,(left,top))
         return moved,(left,top)
 
-    def frame(self,index,layer_ids=None,transparent=False,*,patch_cache=None):
+    def frame(self,index,layer_ids=None,transparent=False,*,patch_cache=None,show_matte_only=False):
         integer(index,"frame",0,self.frames-1)
+        # Hidden masks remain hidden in every ordinary render. This one
+        # explicit pass-only option exposes exactly one hidden matte on
+        # a transparent canvas for compositor interchange.
+        if type(show_matte_only) is not bool:fail("show_matte_only must be boolean")
+        if show_matte_only:
+            if (not transparent or not isinstance(layer_ids,(tuple,list,set,frozenset)) or len(layer_ids)!=1 or
+                    not any(self.ids.get(i,{}).get("matte_only") for i in layer_ids)):
+                fail("matte pass requires one hidden matte-only layer on a transparent canvas")
         if patch_cache is not None:patch_cache.bind(self)
         t=index/self.fps
         cam=self.camera.evaluate(t)
@@ -319,7 +327,7 @@ class Scene:
             return patch
         for layer in self.layers:
             if layer_ids is not None and layer["id"] not in layer_ids:continue
-            if layer.get("matte_only"):continue
+            if layer.get("matte_only") and not show_matte_only:continue
             patch=patch_for(layer)
             if patch is not None and "alpha_matte" in layer:
                 patch=clip_patch(patch,patch_for(self.ids[layer["alpha_matte"]]))

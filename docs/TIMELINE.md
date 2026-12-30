@@ -417,6 +417,59 @@ verification; existing output is never overwritten. Source modification
 guards detect ordinary concurrent changes, not malicious edits with
 forged filesystem metadata.
 
+### Selected scene layer passes for compositing
+
+Use repeatable `--layer ID` arguments to export only the selected drawable
+layers, while retaining full source resolution, original camera, transform
+parents, rig/mesh deformation, held cels, opacity, z order and alpha mattes.
+This is a flattened pass of selected layers, not one file per layer; export
+different selections into their own new directories.
+
+```sh
+python -m anime_engine.png_sequence export scene.json --scope scene --start 12 --end 16 --layer body --layer eyes --layer mouth --transparent-canvas --out character-png
+python -m anime_engine.png_sequence verify scene.json --scope scene --start 12 --end 16 --layer body --layer eyes --layer mouth --transparent-canvas --out character-png
+```
+
+For a background pass omit `--transparent-canvas` if the authored solid
+canvas should remain; for a character or foreground pass include it to
+omit that fill only. Opaque artwork stays opaque. Selection must contain
+existing drawable layer IDs, not transform-only pivots, duplicates or hidden
+matte-only layers. The command's layer argument order does not alter the
+scene order; the index records the canonical visible z/list ordering.
+Transform ancestors and matte dependencies remain evaluated even when
+not selected as visible layers. Layer selection is explicit scene scope
+only, not a mixed project-wide ID filter.
+
+If the scene has a hidden `matte_only` source, export that actual source
+raster on transparency with a separate explicit command:
+
+```sh
+python -m anime_engine.png_sequence export scene.json --scope scene --start 12 --end 16 --matte-layer silhouette --out matte-png
+python -m anime_engine.png_sequence verify scene.json --scope scene --start 12 --end 16 --matte-layer silhouette --out matte-png
+```
+
+This pass requires exactly one existing hidden matte-only drawable layer.
+It automatically uses a transparent canvas and includes the original
+transformed source RGB/alpha and opacity; it is not a generated black/white
+luma key. External compositors should use its actual alpha. No hidden
+matte becomes visible in an ordinary scene render. A matte pass and a
+visible-layer selection are mutually exclusive.
+
+Each selected pass has a `layer_selection` manifest entry, with
+`mode` (`visible_layers` or `hidden_matte`) and the selected `ids`.
+The independent verifier requires a matching selection and checks every
+decoded frame against the source's selected render. Ordinary full scene
+and project exports omit this field and remain unchanged.
+
+Blend modes operate against the visible backdrop of that particular pass;
+an isolated nonnormal layer on transparency does not include its effect
+on omitted layers. Restore the original ordering and blend functions in
+your compositor, or export a flattened group including the intended
+backdrop. Recomposition of several independent RGBA8 passes can differ
+by ordinary 8-bit alpha rounding even with correct order; exact
+per-pass source parity is verified, not a promise that arbitrary pass
+grouping is associative or byte-identical to the complete scene.
+
 Original native-HD transparent proof:
 
 ```sh

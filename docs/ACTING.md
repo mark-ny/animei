@@ -1016,3 +1016,75 @@ python -m anime_engine verify-project renders/explorer-edit/project.json \
 This is an original stylized silent visual story with deliberately
 registered artwork and artist-directed animation, not automatic
 cinematography, physical compass simulation, or inferred continuity.
+
+## Capture and hold a rigid prop mount
+
+When a hand picks up an independently staged object, the artist can
+capture the object's exact pose relative to the grip rather than merely
+pinning a single point. A `grip_mounts` recipe samples the driver pose
+after authored motion and IK contacts have been baked, captures the
+driver-to-payload transform at acquisition, then follows the articulated
+hand's translation, rotation and uniform scale. The source hierarchy
+does not need a mid-shot parent switch.
+
+```json
+{
+  "version": 1,
+  "grip_mounts": [
+    {"layer":"compass-control","driver":"right-hand",
+     "start_frame":0,"end_frame":60,
+     "driver_point":[852,1264.8],"payload_point":[852,1264.8],
+     "tolerance":0.001}
+  ]
+}
+```
+
+- Driver and payload are existing layer/control IDs. The two points are
+  artist-registered local coordinates on the corresponding transforms,
+  not automatically detected fingertips or objects. They must meet in
+  world space within the declared tolerance (0–10 px) at acquisition;
+  the compiler rejects a mismatch instead of snapping the prop into place.
+- The captured world affine relation is preserved throughout the inclusive
+  mount interval. The compiler solves x/y/rotation/scale relative to the
+  payload's own parent (including its pivot), checks the reconstructed
+  transform and the actual grip point at every sampled frame, and unwraps
+  rotation continuously across ±180° by choosing the nearest sampled
+  orientation (do not use more than a half-turn between samples when
+  subframe direction matters). Camera transforms are irrelevant.
+- Before acquisition, the source payload pose is sampled unchanged. At
+  release, the last mounted **world pose** holds through the rest of the
+  shot, even if the original parent keeps moving. End at the shot boundary
+  when the character should retain the object. Do not expect a free-falling
+  physical object, automatic reparenting or a new motion trajectory after
+  release.
+- Ordinary authored payload opacity and descendant drawing/needle tracks
+  remain intact. Independent future transform keys after acquisition,
+  nested/dependent payloads, cycles, skinned mesh payloads or any payload
+  that would move its own driver or an IK chain are refused. The driver
+  may itself be an articulated IK descendant; its actual compiled pose
+  is used, not only a requested target.
+- At most 16 independent mounts, 100,000 total mounted frame samples and
+  the ordinary 10,000-key limit are supported. The generated dense keys
+  remain standard, editable scene tracks. Re-bake when changing the grip
+  artwork, timing or rig. This is rigid registration, not finger
+  collision, weight, physics or independently deforming object animation.
+
+The original native-HD explorer compass lift example uses explicitly
+registered contact points, continuous skinned sleeve deformation, a
+look-to-compass anticipation, a lifted and turned object with a clear
+separate needle/glow payoff, and a held final pose:
+
+```sh
+PYTHONPATH=. python examples/explorer_compass_lift_demo.py project/explorer-scene.json renders/native-lift
+python -m anime_engine rigcheck renders/native-lift/lift-scene.json
+python -m anime_engine render renders/native-lift/lift-scene.json \
+  --out renders/native-lift/lift.mp4
+```
+
+The example expects the paired original 1080×1920 registered artwork.
+In the separate shot copy only, it detaches the neutral compass control
+from its original hand parent and applies the explicit rigid mount with
+the same bind registration. Output is intentionally frame-authored at
+12 fps for a five-second limited-animation proof. This is full-resolution
+original artwork and measured rigid attachment, not a claim of a full
+studio animation production pipeline.

@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.17.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.18.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.18: native-resolution ink, rigid held props and layer passes
+
+- Re-rasterize trusted original path and ink recipe artwork at a chosen canvas resolution with consistently registered rig and mesh anchors. The native vertical explorer example is drawn directly at 1080×1920. See `docs/NATIVE_INK.md`.
+- Bake a rigid artist-registered prop mount to follow a moving hand's world transform, with an optional held release and editable keys. The native explorer lift example verifies a mounted compass during an authored gesture. See `docs/ACTING.md`.
+- Export and independently verify selected visible scene layers or a single explicitly selected hidden matte as lossless RGBA PNG sequences, retaining transforms, mattes and original depth evaluation. See `docs/TIMELINE.md` and `docs/PERFORMANCE.md`.
 
 ## Version 0.17: match-on-action editing and faster artist blending
 
