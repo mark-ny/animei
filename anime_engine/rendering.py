@@ -205,8 +205,12 @@ def profile(scene, cache_mib=0, start=0, step=1, max_frames=120):
                 cache=cache.stats() if cache else None)
 
 
-def probe(path):
-    result = subprocess.run(["ffprobe", "-v", "error", "-show_streams",
+def probe(path, *, mp4_only=False):
+    # The public probe helper is also used for local input recordings. For
+    # verification of a rendered file, select the ISO-BMFF demuxer explicitly
+    # and disable input protocols other than local files.
+    options = ["-protocol_whitelist", "file", "-f", "mov"] if mp4_only else []
+    result = subprocess.run(["ffprobe", "-v", "error", *options, "-show_streams",
                              "-show_format", "-of", "json", str(path)],
                             check=True, capture_output=True, text=True, timeout=30)
     return json.loads(result.stdout)
@@ -299,7 +303,8 @@ def _verify_decoded_audio(path, scene):
     # 300 seconds of AAC at 48 kHz produces about 14,063 lines. Keeping a
     # small text report avoids capturing tens of MiB of decoded PCM.
     result = subprocess.run(
-        ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(path),
+        ["ffmpeg", "-v", "error", "-xerror", "-nostdin",
+         "-protocol_whitelist", "file", "-f", "mov", "-i", str(path),
          "-map", "0:a:0", "-c:a", "pcm_s16le", "-f", "framecrc", "-"],
         check=True, capture_output=True, text=True, timeout=180)
     cursor = 0
@@ -327,7 +332,7 @@ def _verify_decoded_audio(path, scene):
 
 def _verify_mp4(path, scene):
     """Check stream metadata and decode video/audio independently."""
-    info = probe(path)
+    info = probe(path, mp4_only=True)
     streams = info["streams"]
     video = [s for s in streams if s["codec_type"] == "video"]
     audio = [s for s in streams if s["codec_type"] == "audio"]
@@ -340,7 +345,8 @@ def _verify_mp4(path, scene):
     if v.get("avg_frame_rate") not in (f"{scene.fps}/1", str(scene.fps)):
         fail("encoded frame rate mismatch")
     _verify_timing(v, audio, scene)
-    args = ["ffmpeg", "-v", "error", "-xerror", "-nostdin", "-i", str(path),
+    args = ["ffmpeg", "-v", "error", "-xerror", "-nostdin",
+            "-protocol_whitelist", "file", "-f", "mov", "-i", str(path),
             "-map", "0:v:0"]
     args += ["-vsync", "0", "-progress", "pipe:1", "-nostats", "-f", "null", "-"]
     result = subprocess.run(args, check=True, capture_output=True, text=True, timeout=180)
@@ -404,3 +410,46 @@ def render(scene, path, cache_mib=0):
                 seconds=round(time.monotonic() - start, 2), decoded_frames=decoded,
                 encode_seconds=round(encoded - start, 3), cache=cache.stats() if cache else None,
                 process_peak_rss_mib=peak_rss_mib())
+
+
+def _project_shot_report(project):
+    """Report canonical source/destination half-open frame ranges."""
+    return [
+        dict(id=shot.id, source_start=shot.start, source_end=shot.end,
+             timeline_start=shot.timeline_start, timeline_end=shot.timeline_end)
+        for shot in project.shots
+    ]
+
+
+def render_project(manifest, path, cache_mib=0):
+    """Validate a silent project, stream all trimmed shots into one MP4.
+
+    No intermediate per-shot H.264 encoding or concatenation. The timeline
+    supplies source frames at the project's frame rate to the same bounded,
+    verified, atomic renderer used for a single scene.
+    """
+    from .timeline import Project
+
+    project = Project(manifest)
+    result = render(project, path, cache_mib)
+    result["shots"] = _project_shot_report(project)
+    return result
+
+
+def verify_project_mp4(manifest, path):
+    """Recheck the manifest and stream/timing/complete decode of a project MP4.
+
+    This is a structural verification, not authentication of pixel identity.
+    Use source-frame comparisons to check edit content at the boundaries.
+    """
+    from .timeline import Project
+
+    project = Project(manifest)
+    local = Path(path).resolve()
+    if local.suffix.lower() != ".mp4" or not local.is_file():
+        fail("verify-project requires an existing local MP4 file")
+    decoded = verify_mp4(local, project)
+    return dict(valid=True, frames=project.frames, decoded_frames=decoded,
+                fps=project.fps, size=list(project.size),
+                duration=project.duration, audio=False,
+                shots=_project_shot_report(project))

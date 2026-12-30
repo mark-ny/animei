@@ -256,6 +256,60 @@ three-frame closure, and a staggered two-eye blink during subtle head and
 eyebrow motion. It is an original, silent engineering calibration, not a
 finished studio animation or an automatic expression/lip-sync generator.
 
+## Bake speech cues into editable mouth cels
+
+A scene with a normal A–H and X `mouths` layer and a project-local Rhubarb
+`cues` document can be converted into a **new ordinary held-cel scene**.
+Keep the original scene and cue file as the source of truth. Work on the
+baked scene when an artist wants to change a single closed-lip pose, hold
+a drawing longer, or revise exact frame timing without rerunning recognition:
+
+```sh
+python -m anime_engine.lip_bake project/posed.json --layer mouth --out project/baked.json
+python -m anime_engine validate project/baked.json
+python -m anime_engine render project/baked.json --out project/proof.mp4
+```
+
+- Each frame chooses the actual cue interval with largest temporal overlap;
+  gaps and outside-cue frames use X (rest). Decimal ties prefer an explicit
+  cue over implicit rest, then earlier cue order. The existing `cue_offset`
+  shifts all intervals in shot time (positive delays the cues). The output
+  contains only held draw substitutions at frame start times, never a newly
+  generated mouth image.
+- Short A (closed-lip) intervals can lose to a longer adjacent sound on a
+  low-frame-rate grid. For a lost A touching at least 25% of a frame, the
+  compiler tries the best-overlap frame if this won't remove another A or
+  erase the only representation of any other explicit cue. This bounded
+  rescue does not promise every subframe cue can be shown. Pass
+  `--no-closure-rescue` for pure maximum-overlap assignment.
+- JSON diagnostics include source/in-shot/outside/clipped cue counts,
+  represented and unrepresented counts, up to 100 missed-cue and rescue
+  examples (zero-based cue index and frame), missed A-closure count, held-cel
+  count and shape-frame totals. A missed cue means no frame was assigned to
+  that particular interval, even if neighboring art looks identical. Inspect
+  missed closures and adjust the authored cue or increase shot fps if needed;
+  the report is a timing diagnostic, not speech-recognition confidence.
+- All nine registered images and project-local assets are validated before
+  output. Only the selected mouth layer's cue representation changes; its
+  pivot, parent, depth, opacity, transform tracks, other layers and audio
+  stay unchanged. The source is not overwritten. If the compressed track
+  exceeds 1000 cels, split the shot instead of silently dropping drawing
+  changes. Rebake after changing fps, cue offsets or source audio.
+
+For the original diagnostic demonstration (requires FFmpeg with local
+libflite support, no model download or network):
+
+```sh
+PYTHONPATH=. python examples/lip_bake_demo.py renders/lip-bake
+python -m anime_engine.lip_bake renders/lip-bake/posed.json --layer mouth --out renders/lip-bake/baked.json
+python -m anime_engine render renders/lip-bake/baked.json --out renders/lip-bake/proof.mp4
+```
+
+This uses locally synthesized original words with exact known sample lengths,
+hand-authored approximate mouth-pose intervals and independent blink/head
+motion. It is a four-second engineering calibration; it is **not** a Rhubarb
+recognition test, a claim of phonetic accuracy, or production narration.
+
 ## Production workflow
 
 1. Establish the neutral pose and stable silhouette. Use the supplied canonical

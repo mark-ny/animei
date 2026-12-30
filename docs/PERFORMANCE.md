@@ -285,3 +285,66 @@ windows showed pulse starts at 0.170 / 0.720 s versus authored 0.172414 /
 5 ms. The decoded final tail after 1.0 s was exactly silent. This verifies
 media timing and padded export, **not** voice recognition, lip-shape accuracy,
 art quality, intentional multi-track mixing, or long-form studio production.
+
+## Trimmed multi-shot export
+
+A validated silent shot project can use the same encoder as a single scene.
+The exporter resolves, validates and streams source scenes at their authored
+frame rate. It renders each trimmed source frame exactly once in timeline
+order, feeds a single RGB stream to FFmpeg, and encodes one H.264 MP4. It does
+not export and concatenate already-compressed shot videos, which can add
+generation loss or produce inconsistent cut boundaries. The usual one-frame
+write, stall protection, bounded optional raster cache, complete decode and
+atomic no-overwrite publication apply. The cache invalidates on a scene
+switch rather than retaining raster patches from another shot.
+
+The project manifest uses a common `canvas.width`, `canvas.height`, and
+`canvas.fps`, with ordered shots each identifying a scene and optional source
+`start` / `end` frame integers. Both source and destination intervals are
+half-open. For example `start:2,end:14` contributes 12 frames, not 13. The
+export report records these ranges explicitly; scene transforms and cels are
+evaluated at original source frame time, not shifted to the beginning of a
+trim. All included scenes must be silent at present. A scene with an audio
+asset is rejected rather than silently discarding it. This version supports
+hard cuts, not crossfades, multi-track audio, per-shot rate changes, or
+resumable rendering.
+
+Original neutral two-shot diagnostic:
+
+```sh
+python examples/project_export_demo.py renders/two-shot
+python -m anime_engine.timeline validate renders/two-shot/project.json
+python -m anime_engine render-project renders/two-shot/project.json --out renders/two-shot/proof.mp4 --cache-mib 1
+python -m anime_engine verify-project renders/two-shot/project.json renders/two-shot/proof.mp4
+```
+
+`verify-project` independently reloads the manifest and verifies a local MP4
+with the expected single H.264 stream, dimensions, FPS, zero-start timing,
+duration, and complete frame decode. The verification input is restricted to
+an existing local file and ISO-BMFF video demuxing, not arbitrary playlists or
+network protocols. It verifies structural conformance, not pixel identity or
+visual quality. A same-length, same-resolution, unrelated MP4 can pass this
+structural check; compare decoded source-frame content for edit fidelity.
+
+In one shared-cloud run, the original 360×640 12 FPS wide/close proof encoded
+and decoded all 24 frames (2.000 seconds). Source ranges were wide [2,14)
+and close [1,13); the hard cut occurred at output frame 12, with the last wide
+frame 11 and first close frame 12. Direct independent source-scene rendering
+vs the decoded H.264 image for all 24 frames yielded mean absolute RGB-channel
+error 1.331/255, worst per-frame mean error 1.423/255; boundary errors 1.300 and
+1.381/255 respectively. The observed render+verification wall time was 5.28 s,
+Python process peak RSS 25.945 MiB (does not include FFmpeg), and 1 MiB optional
+cache peak cached raster buffers 921,600 bytes; shared-machine figures are
+not a performance guarantee. Additional regression uses A→B→A trimmed source
+ranges with independently known per-frame colors; all seven decoded frames
+match the intended source frame within H.264 RGB tolerance, and cache on/off
+decoded bytes match exactly. Invalid audio-bearing projects, altered-length
+manifests, truncated MP4s, and mislabeled playlist inputs fail closed with
+no overwritten output.
+
+After the local-only verifier hardening, a repeat CLI render of the same
+project produced all 24 identical decoded frame checksums. Observed elapsed
+time 1.88 s, peak Python RSS 25.57 MiB, same 921,600-byte cache peak. The
+machine had other active workloads, so the two timings should not be treated
+as a measured speedup. The isolated regression suite passed 66/66 tests
+(baseline plus the two project-export tests).
