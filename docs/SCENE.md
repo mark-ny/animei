@@ -28,6 +28,74 @@ All files are local to the scene directory, with relative paths. Each frame is r
 - Mouth cues follow the Rhubarb JSON convention: `{"mouthCues":[{"start":0,"end":0.2,"value":"X"},{"start":0.2,"end":0.36,"value":"B"}]}`. Intervals are half-open, non-overlapping, sorted. Gaps select X; offset delays the entire track.
 - For mouth artwork, use references to create A-H and X with consistent lip position, dimensions and lighting; use real phoneme timing for actual audio rather than volume-only opening. At 24 or 30 fps visually inspect short closures and gestures. The video proof must reflect actual audio; an arbitrary cue sequence is only a silent rig test.
 
+## Independently animated alpha mattes
+
+Clip a moving lighting sweep, shadow, color accent or texture to another
+layer's current silhouette without baking the two artworks together.
+The optional `alpha_matte` field names a drawable source layer in the same
+scene. A matte may appear anywhere in the layer list; it is evaluated at
+the current frame using its own sprite/cel/mesh, parent transforms, camera
+and opacity. Only its **alpha** is used, not the color of its artwork.
+
+For a hidden independent mask:
+
+```json
+[
+  {"id":"rig","transform":{"x":360,"y":700}},
+  {"id":"body","asset":"body.png","parent":"rig","z":1},
+  {"id":"silhouette","asset":"body.png","parent":"rig","matte_only":true},
+  {"id":"highlight","asset":"light-sweep.png","alpha_matte":"silhouette","z":2,
+   "transform":{"x":80,"y":180,"opacity":0.8},
+   "keyframes":[{"t":0,"x":80},{"t":1,"x":520}]}
+]
+```
+
+The silhouette is independently editable and can use different artwork from
+the visible character. It remains invisible in the final image, even during
+a selective layer render, but is still available to mask the highlight.
+Alternatively, reference the visible `body` layer directly (omit the separate
+silhouette): the body keeps its ordinary draw order and remains visible.
+Multiple target layers may reference the same source.
+
+At each screen pixel the target's already transformed alpha is multiplied
+by the matte's already transformed alpha, with integer
+`floor(target_alpha * matte_alpha / 255)`. Target straight RGB is not
+changed. Outside the matte's visible coverage (or when its opacity is zero)
+the target contributes nothing. Overlapping layer colors otherwise composite
+in the original z/list order. Both target and matte use their ordinary
+parent/camera transforms and inherited opacity; shared parent opacity is
+not special group opacity. A selective target render still evaluates its
+matte even if the matte itself was excluded from visible layer IDs. This
+is normal alpha clipping, not additive/screen lighting, a luma key,
+blur, color grading, inverted or recursively stacked masks.
+
+The target and source must both contain drawable artwork (asset, held cels,
+mouth cels or an asset with mesh). The source must be a different existing
+layer and may not have its own alpha matte. Nested/cyclic masks, pivot-only
+sources, duplicate/missing references, nonboolean `matte_only`, unused
+matte-only layers and matte-only targets of another mask are rejected.
+At most eight different matte sources per scene; combined retained
+screen-space matte patch area is capped at 16,777,216 pixels per frame.
+A source is rasterized at most once per frame for matte/visible use;
+clipping crops and modifies a separate patch, not the image or patch
+cache. Default scenes without these fields retain their original
+compositing behavior.
+
+The optional fields are stored in scene JSON alongside the existing assets
+and work through normal project, MP4, range preview, PNG sequence and
+portable project bundle workflows. The compositor uses actual source
+alpha, never estimates a silhouette from a photograph. Source assets
+remain independent and editable.
+
+Generate and render the original neutral HD moving-light diagnostic:
+
+```sh
+python examples/runtime_matte_demo.py renders/runtime-matte
+python -m anime_engine render renders/runtime-matte/scene.json --out renders/runtime-matte/proof.mp4 --cache-mib 16
+```
+
+`unmasked.json` intentionally omits the alpha matte for a baseline comparison.
+
 ## Ink documents
 
 ```json

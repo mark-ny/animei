@@ -805,3 +805,62 @@ referenced art into a separate shot folder and reports actual transformed
 wrist drift. This is a controlled original illustration; it does not
 implement 3D anatomy, cloth/finger deformation, collision detection or
 automatic acting.
+
+### Retiming articulated arcs with dialogue phrase anchors
+
+In-between knots can also use the same `performance.dialogue` grid and
+sample-bound recording metadata as eye/brow performance cues. Replace a
+knot's absolute `frame` with an `anchor` to move a physical arc milestone
+along with the named spoken phrase:
+
+```json
+{"layer":"right-upper","channel":"rotation",
+ "limits":[-60,12],"max_speed":180,
+ "knots":[
+   {"frame":0,"value":0},
+   {"anchor":{"phrase":"offer","edge":"start","offset_frames":-7},"value":6},
+   {"anchor":{"phrase":"offer","edge":"start"},"value":-12,"velocity":-75},
+   {"anchor":{"phrase":"offer","edge":"mid"},"value":-46},
+   {"frame":122,"value":-46}
+ ]}
+```
+
+Here the authored anticipation begins before the spoken phrase and the arm
+reaches its gestural accent around the midpoint. Updating the artist's
+sample window resolves these milestones and associated eye-expression
+anchors together; the raw recognized mouth cues and audio are unchanged.
+
+- Every anchor needs the same verified `performance.dialogue` metadata;
+  file compilation still checks WAV sample count, rate and SHA256.
+  Absolute and anchored knots can coexist, but may not specify both in a
+  single knot. The first/last full-shot knots can remain absolute frames.
+- Phrase edges use the existing exact nearest-frame rule and signed frame
+  offsets. Resolved knots must remain in strictly increasing order; a
+  collapsed, reversed or out-of-shot knot fails rather than being sorted
+  or silently retimed.
+- Manual values and tangent velocities stay in their original native units
+  per second, even if phrase timing changes. Continuous value and speed
+  limits are re-evaluated over every newly timed cubic. A shorter phrase
+  may legitimately violate the limits; revise the arc or timing.
+- This is an extension of authored motion controls, not automatic gesture
+  prediction or automatic dialogue alignment. The layer channel conflicts
+  and 10,000-key budget remain enforced. A deformable sleeve can be driven
+  by the same joint controls, but skin deformation must be checked separately.
+
+The original explorer dialogue example pairs the continuous skinned sleeve
+rig with two local synthesized utterances and artist-directed gaze, hand
+opening, a gestural accent and chest-contact settle:
+
+```sh
+PYTHONPATH=. python examples/explorer_dialogue_demo.py project/explorer-scene.json renders/explorer-dialogue \
+  --rhubarb /path/to/installed/rhubarb
+python -m anime_engine rigcheck renders/explorer-dialogue/dialogue-scene.json
+python -m anime_engine render renders/explorer-dialogue/dialogue-scene.json \
+  --out renders/explorer-dialogue/dialogue.mp4
+```
+
+The example uses an explicitly supplied trusted Rhubarb executable and
+FFmpeg flite; it produces an original synthetic-voice calibration, not
+human actor-quality narration or verified phonetic accuracy. Check the
+gesture silhouette, sleeve mesh, jaw/eye drawings and contact point
+throughout the decoded shot.

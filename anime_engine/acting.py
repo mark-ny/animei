@@ -220,7 +220,8 @@ def compile_acting(scene, recipe):
     all_contacts = [*explicit, *gait_contacts(recipe.get("gait"), fps, frames)]
     from .inbetween import bake_curves
     blocked = {row.get("target") for row in all_contacts if isinstance(row,dict) and isinstance(row.get("target"),str)}
-    bake_curves(layers, recipe.get("inbetweens", []), fps, frames, check_control, blocked)
+    bake_curves(layers, recipe.get("inbetweens", []), fps, frames, check_control, blocked,
+                recipe.get("performance", {}).get("dialogue"))
     bake_contacts(scene, all_contacts)
     for name, cels in schedules.items():
         layers[name].pop("asset")

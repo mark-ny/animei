@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.14.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.15.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.15: deformable sleeve rigging, dialogue motion and live mattes
+
+- Author continuous weighted mesh strips with explicitly registered joint anchors, bounded skin weights, actual bind-raster and pose validation. The original explorer's sleeve bends as connected artwork instead of two rotating overlapping sprites. See `docs/MESH_STRIP.md`.
+- Anchor artist-authored smooth motion knots to sample-verified dialogue phrases, coordinating gestures, gaze and facial timing without changing recognized lip cues. The original synthetic-dialogue demonstration uses the official local Rhubarb recognizer; no human phonetic-accuracy claim. See `docs/ACTING.md`.
+- Clip independently animated artwork or lighting to another layer's evaluated alpha via bounded runtime mattes, including transformed cels and meshes. Existing scenes are unchanged; no nested masks or blend-mode simulation. See `docs/SCENE.md` and `docs/PERFORMANCE.md`.
 
 ## Version 0.14: articulated part authoring, controlled motion arcs and alpha-correct dissolves
 

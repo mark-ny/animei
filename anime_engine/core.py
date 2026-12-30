@@ -169,12 +169,40 @@ class Scene:
             if "mesh" in entry:
                 if "asset" not in layer:fail("mesh needs a single asset")
                 layer["mesh_spec"]=entry["mesh"]
+            if "alpha_matte" in entry:
+                matte=entry["alpha_matte"]
+                if not isinstance(matte,str) or not matte:fail("alpha_matte requires a layer id")
+                layer["alpha_matte"]=matte
+            if "matte_only" in entry:
+                if type(entry["matte_only"]) is not bool:fail("matte_only must be boolean")
+                if entry["matte_only"]:layer["matte_only"]=True
             self.layers.append(layer);self.ids[ident]=layer
         for l in self.layers:
             seen=set();key=l["id"]
             while key is not None:
                 if key in seen or key not in self.ids: fail("parent cycle or missing parent")
                 seen.add(key);key=self.ids[key]["parent"]
+        from .matte import MAX_MATTE_SOURCES
+        self._matte_sources=set()
+        for layer in self.layers:
+            drawable=any(k in layer for k in ("asset","mouths","cels"))
+            if layer.get("matte_only") and (not drawable or "alpha_matte" in layer):
+                fail("matte_only requires drawable artwork and cannot use another alpha matte")
+            if "alpha_matte" in layer:
+                source=layer["alpha_matte"]
+                if not drawable:fail("alpha_matte target must contain drawable artwork")
+                if source == layer["id"] or source not in self.ids:
+                    fail("alpha_matte requires another existing layer")
+                mask=self.ids[source]
+                if not any(k in mask for k in ("asset","mouths","cels")):
+                    fail("alpha_matte source must contain drawable artwork")
+                if "alpha_matte" in mask:fail("nested or cyclic alpha mattes are not supported")
+                self._matte_sources.add(source)
+        if len(self._matte_sources)>MAX_MATTE_SOURCES:
+            fail("alpha matte source count exceeds 8")
+        for layer in self.layers:
+            if layer.get("matte_only") and layer["id"] not in self._matte_sources:
+                fail("matte_only layer must be referenced by an alpha_matte")
         self.layers.sort(key=lambda l:(l["z"],l["order"]))
         from .rig import Mesh, IK
         self.ik=[]
@@ -215,6 +243,42 @@ class Scene:
                 self.assets[p]=im.convert("RGBA");self.total_pixels+=n
                 self.bboxes[id(self.assets[p])]=self.assets[p].getbbox(alpha_only=True)
         return self.assets[p]
+    def _layer_patch(self,layer,t,camera,world,opacities,index,patch_cache):
+        """Render one positioned, opacity-applied patch without compositing it."""
+        im=layer.get("asset")
+        if "mouths" in layer: im=layer["mouths"][layer["cues"].at(t-layer["offset"])]
+        if "cels" in layer: im=layer["cels"][bisect.bisect_right(layer["times"],t)-1][1]
+        if im is None:return None
+        tr,opacity=world[layer["id"]],opacities[layer["id"]]
+        if opacity<=0:return None
+        if "mesh" in layer:
+            mesh=layer["mesh"];dest=mesh.deform(t,layer["id"],world,self.bind,camera)
+            try:return mesh.rasterize(dest,self.size,opacity)
+            except ValueError as e:fail(f"frame {index}, {layer['id']}: {e}")
+        bounds=self.bboxes[id(im)]
+        if not bounds:return None
+        m=multiply(camera,tr);a,b,c,d,e,f=m
+        if patch_cache is not None:
+            key=(id(im),m,opacity)
+            cached=patch_cache.get_patch(key)
+            if cached is not None:return cached
+        x0,y0,x1,y1=bounds
+        corners=[(a*x+c*y+e,b*x+d*y+f) for x,y in ((x0,y0),(x1,y0),(x0,y1),(x1,y1))]
+        margin=math.ceil(3*math.sqrt(a*a+b*b))+1
+        left=max(0,math.floor(min(q[0] for q in corners))-margin)
+        top=max(0,math.floor(min(q[1] for q in corners))-margin)
+        right=min(self.width,math.ceil(max(q[0] for q in corners))+margin)
+        bottom=min(self.height,math.ceil(max(q[1] for q in corners))+margin)
+        if right<=left or bottom<=top:return None
+        inv=inverse(m);A,C,E,B,D,F=inv
+        inv=(A,C,E+A*left+C*top,B,D,F+B*left+D*top)
+        size=(right-left,bottom-top)
+        moved=(im.transform(size,Image.Transform.AFFINE,inv,Image.Resampling.BICUBIC)
+               if patch_cache is None else patch_cache.transform(im,size,inv))
+        if opacity<1:moved.putalpha(moved.getchannel("A").point(lambda x: round(x*opacity)))
+        if patch_cache is not None:patch_cache.put_patch(key,moved,(left,top))
+        return moved,(left,top)
+
     def frame(self,index,layer_ids=None,transparent=False,*,patch_cache=None):
         integer(index,"frame",0,self.frames-1)
         if patch_cache is not None:patch_cache.bind(self)
@@ -225,42 +289,26 @@ class Scene:
         camera=matrix(cam,(self.width/2,self.height/2))
         output=Image.new("RGBA",self.size,(0,0,0,0) if transparent else self.background)
         world,opacities=self.world_matrices(t)
+        from .matte import clip_patch, MAX_MATTE_PIXELS
+        matte_patches={}
+        matte_pixels=0
+        def patch_for(layer):
+            nonlocal matte_pixels
+            ident=layer["id"]
+            if ident in matte_patches:return matte_patches[ident]
+            patch=self._layer_patch(layer,t,camera,world,opacities,index,patch_cache)
+            if ident in self._matte_sources:
+                if patch is not None:
+                    matte_pixels+=patch[0].width*patch[0].height
+                    if matte_pixels>MAX_MATTE_PIXELS:
+                        fail(f"frame {index}: alpha matte patch pixel budget exceeded")
+                matte_patches[ident]=patch
+            return patch
         for layer in self.layers:
             if layer_ids is not None and layer["id"] not in layer_ids:continue
-            im=layer.get("asset")
-            if "mouths" in layer: im=layer["mouths"][layer["cues"].at(t-layer["offset"])]
-            if "cels" in layer: im=layer["cels"][bisect.bisect_right(layer["times"],t)-1][1]
-            if im is None: continue
-            tr,opacity=world[layer["id"]],opacities[layer["id"]]
-            if opacity<=0:continue
-            if "mesh" in layer:
-                mesh=layer["mesh"];dest=mesh.deform(t,layer["id"],world,self.bind,camera)
-                try:patch=mesh.rasterize(dest,self.size,opacity)
-                except ValueError as e:fail(f"frame {index}, {layer['id']}: {e}")
-                if patch:output.alpha_composite(patch[0],dest=patch[1])
-                continue
-            bounds=self.bboxes[id(im)]
-            if not bounds:continue
-            m=multiply(camera,tr);a,b,c,d,e,f=m
-            if patch_cache is not None:
-                key=(id(im),m,opacity)
-                cached=patch_cache.get_patch(key)
-                if cached is not None:
-                    output.alpha_composite(cached[0],dest=cached[1]);continue
-            x0,y0,x1,y1=bounds
-            corners=[(a*x+c*y+e,b*x+d*y+f) for x,y in ((x0,y0),(x1,y0),(x0,y1),(x1,y1))]
-            margin=math.ceil(3*math.sqrt(a*a+b*b))+1
-            left=max(0,math.floor(min(q[0] for q in corners))-margin)
-            top=max(0,math.floor(min(q[1] for q in corners))-margin)
-            right=min(self.width,math.ceil(max(q[0] for q in corners))+margin)
-            bottom=min(self.height,math.ceil(max(q[1] for q in corners))+margin)
-            if right<=left or bottom<=top:continue
-            inv=inverse(m);A,C,E,B,D,F=inv
-            inv=(A,C,E+A*left+C*top,B,D,F+B*left+D*top)
-            size=(right-left,bottom-top)
-            moved=(im.transform(size,Image.Transform.AFFINE,inv,Image.Resampling.BICUBIC)
-                   if patch_cache is None else patch_cache.transform(im,size,inv))
-            if opacity<1:moved.putalpha(moved.getchannel("A").point(lambda x: round(x*opacity)))
-            if patch_cache is not None:patch_cache.put_patch(key,moved,(left,top))
-            output.alpha_composite(moved,dest=(left,top))
+            if layer.get("matte_only"):continue
+            patch=patch_for(layer)
+            if patch is not None and "alpha_matte" in layer:
+                patch=clip_patch(patch,patch_for(self.ids[layer["alpha_matte"]]))
+            if patch is not None:output.alpha_composite(patch[0],dest=patch[1])
         return output

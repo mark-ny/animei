@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 
 from .core import Track, fail, integer, number
+from .dialogue import dialogue_grid, anchor_frame
 
 
 def _polynomial(p,q,v,w,seconds):
@@ -83,9 +84,29 @@ def sample_curve(knots,fps,frames,limits,max_speed):
     return values
 
 
-def bake_curves(layers,entries,fps,frames,check_control,blocked_targets):
+def resolve_knots(knots, fps, frames, grid):
+    """Resolve sample-anchored knots without altering artist values/tangents."""
+    if not isinstance(knots,list) or not 2<=len(knots)<=1000:
+        fail("inbetween requires 2-1000 knots")
+    out=[]
+    for knot in knots:
+        if not isinstance(knot,dict):
+            fail("inbetween knot needs an object")
+        if "anchor" not in knot:
+            out.append(knot)
+            continue
+        if grid is None or "frame" in knot:
+            fail("inbetween dialogue anchor requires dialogue metadata and no absolute frame")
+        item={k:v for k,v in knot.items() if k!="anchor"}
+        item["frame"]=anchor_frame(knot["anchor"],grid,fps,frames)
+        out.append(item)
+    return out
+
+
+def bake_curves(layers,entries,fps,frames,check_control,blocked_targets,dialogue=None):
     if not isinstance(entries,list) or len(entries)>128:
         fail("inbetweens expects up to 128 channel curves")
+    grid=dialogue_grid(dialogue,fps,frames) if dialogue is not None else None
     curves={}
     for entry in entries:
         if not isinstance(entry,dict) or set(entry)!={"layer","channel","limits","max_speed","knots"}:
@@ -99,7 +120,7 @@ def bake_curves(layers,entries,fps,frames,check_control,blocked_targets):
         if channel in curves.setdefault(name,{}) or any(channel in k for k in layers[name].get("keyframes",[])):
             fail(f"{name}.{channel}: inbetween would replace an authored or compiled channel")
         limits=entry["limits"]
-        samples=sample_curve(entry["knots"],fps,frames,limits,entry["max_speed"])
+        samples=sample_curve(resolve_knots(entry["knots"],fps,frames,grid),fps,frames,limits,entry["max_speed"])
         # Validate declared bounds using the engine's normal channel contract.
         for limit in limits: Track({channel:limit},duration=frames/fps)
         curves[name][channel]=samples

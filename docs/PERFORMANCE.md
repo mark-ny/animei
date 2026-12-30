@@ -737,3 +737,59 @@ RGBA values, hidden RGB in transparent pixels, random rational reference
 and alternate-background composites across scratch blocks, invalid modes,
 legacy pure-frame parity, original source weights, edit/preview/sequence
 metadata and checkpoint/bundle round trips.
+
+
+## Runtime alpha-matte compositing
+
+A native-HD rig profile of 24 original frames (indices 12–58, step 2,
+16 MiB cache) identified rigid Pillow bicubic transforms as the largest
+cost: 19.011 s self time of 25.616 s profile total under shared compute.
+Mesh rasterization accounted for 3.112 s across 72 calls. Rather than
+claim a speculative speedup on a secondary bottleneck, this revision adds
+independently editable, screen-space alpha matte compositing. It factors
+the same rigid/cel/mesh positioned patch generation out of the compositing
+loop. Scenes without matte fields keep exact original patch/alpha-composite
+ordering. The same sampled native-HD rig before and after the refactor
+produced identical RGBA SHA-256
+`c25f335c1ec2ed4fd4b41ed411c4af8434c7f2c857ef9614339cceccb416aa89`
+and identical cache counters. Observed raster-only before/after times
+25.095/24.696 s and peak Python RSS 101.027/104.344 MiB were shared-machine
+observations, not a general speedup claim.
+
+The optional matte source patch is rasterized at most once per frame and
+reused for visible/masking use. Bounds are eight unique matte sources
+and 16,777,216 cumulative retained matte patch pixels per frame, separate
+from existing source-pixel/cache limits. A clipped target crops just the
+intersecting positioned rectangle and multiplies the alpha channels
+without changing straight RGB. A new crop prevents modifying a cached
+patch; the compositor does not allocate a full-frame matte for each layer.
+
+Reproduce the neutral native-HD moving light diagnostic:
+
+```sh
+PYTHONPATH=. python examples/runtime_matte_demo.py renders/runtime-matte
+python -m anime_engine render renders/runtime-matte/scene.json --out renders/runtime-matte/proof.mp4 --cache-mib 16
+```
+
+The original robot body, independent animated lighting strip, separate
+hidden silhouette matte and moving camera produce 1080×1920 at 12 FPS.
+The actual masked MP4 decoded 24/24 frames (2s); the native video PTS
+verifier and independent `verify_mp4` passed. All 24 decoded RGB frames
+compared against native source rendering had mean channel absolute error
+0.815/255, worst per-frame mean 0.823/255 (H.264 loss). At frame probes
+5, 12 and 19 the transparent clipped lighting pass exactly matched the
+independently computed screen-space alpha product. Without clipping, the
+light contributed 325,424 pixels outside the independently rendered
+silhouette across those three frames; with masking it contributed **zero**.
+A visual before/after montage confirmed the light retained its own motion
+and soft gradient while no longer spilling around the silhouette. This
+is original diagnostic art and normal-alpha lighting, not photorealism
+or automatic segmentation.
+
+Observed render+verification 11.19s with peak Python RSS 78.809 MiB,
+16 MiB optional cache peak 15,787,836 bytes. These are one shared-machine
+fixture's measurements, not a target-hardware performance guarantee.
+Regression checks alpha multiplication, immutable cache patches, independent
+matte/target transforms and held cels, source visibility and reused masks,
+zero-opacity and invalid/budget rejection, skinned/morph mesh mask,
+selective target renders, bundle restoration and full decoded MP4.
