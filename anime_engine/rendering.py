@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
+import weakref
 
 from PIL import Image
 from .core import fail, integer
@@ -28,6 +29,9 @@ class PatchCache:
         # A small, key-only history prevents one-off animated transforms from
         # polluting the shared pixel budget. It is scoped to the same scene.
         self.recent_patches = OrderedDict()
+        # Alpha-extrema metadata only: bounded weak references, no pixel buffers.
+        self.opaque_sources = OrderedDict()
+        self.integer_crops = self.opaque_crops = self.opacity_checks = 0
         self.patch_bypasses = self.patch_admissions = self.patch_oversize = 0
         self.bytes = self.peak_bytes = self.evictions = 0
         self.patch_hits = self.patch_misses = 0
@@ -38,6 +42,7 @@ class PatchCache:
         if self.scene is not scene:
             self.entries.clear()
             self.recent_patches.clear()
+            self.opaque_sources.clear()
             self.bytes = 0
             self.scene = scene
 
@@ -87,9 +92,48 @@ class PatchCache:
             self.patch_admissions += 1
         self._put(("patch", key), (image, dest), image)
 
+    def _opaque(self, source):
+        """Memoize exact all-opaque status for immutable scene sources only."""
+        key = id(source)
+        found = self.opaque_sources.get(key)
+        if found is not None and found[0]() is source:
+            self.opaque_sources.move_to_end(key)
+            return found[1]
+        opaque = source.mode == "RGBA" and source.getextrema()[3] == (255, 255)
+        self.opacity_checks += 1
+        self.opaque_sources[key] = (weakref.ref(source), opaque)
+        self.opaque_sources.move_to_end(key)
+        if len(self.opaque_sources) > 128:
+            self.opaque_sources.popitem(last=False)
+        return opaque
+
+    @staticmethod
+    def _integer_crop(size, affine):
+        # Pure integer translation samples exactly at pixel centers, and
+        # Pillow's crop uses the same zero-fill outside the source image.
+        a, c, e, b, d, f = affine
+        if a != 1 or c != 0 or b != 0 or d != 1:
+            return None
+        # Reject subpixel, nonfinite and extreme coordinates; the general
+        # Pillow transform keeps ownership of those edge cases.
+        if (not -2**30 <= e <= 2**30 or not -2**30 <= f <= 2**30 or
+                e != int(e) or f != int(f)):
+            return None
+        x, y = int(e), int(f)
+        return (x, y, x + size[0], y + size[1])
+
     def transform(self, source, size, affine):
         # Pillow's RGBA bicubic path transforms premultiplied RGBa, then
         # converts back. Cache that same intermediate, no changed resampler.
+        crop = self._integer_crop(size, affine) if source.mode == "RGBA" else None
+        if crop is not None:
+            self.integer_crops += 1
+            if self._opaque(source):
+                # All source alpha is 255, so premultiplied and straight
+                # colors are identical; preserve exact bytes, avoid a
+                # full-image conversion even for oversize backgrounds.
+                self.opaque_crops += 1
+                return source.crop(crop)
         key = ("source", id(source))
         premul = self._get(key)
         if premul is None:
@@ -98,6 +142,10 @@ class PatchCache:
             self._put(key, premul, premul)
         else:
             self.source_hits += 1
+        if crop is not None:
+            # Keep the exact premultiply/unpremultiply rounding for
+            # translucent artwork; never crop straight RGBA in this case.
+            return premul.crop(crop).convert("RGBA")
         return premul.transform(size, Image.Transform.AFFINE, affine,
                                 Image.Resampling.BICUBIC).convert("RGBA")
 
@@ -109,7 +157,9 @@ class PatchCache:
                     patch_bypasses=self.patch_bypasses,
                     patch_admissions=self.patch_admissions,
                     patch_oversize=self.patch_oversize,
-                    recent_patch_keys=len(self.recent_patches))
+                    recent_patch_keys=len(self.recent_patches),
+                    integer_crops=self.integer_crops, opaque_crops=self.opaque_crops,
+                    opacity_checks=self.opacity_checks, opacity_keys=len(self.opaque_sources))
 
 
 def make_cache(mib):

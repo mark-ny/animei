@@ -47,12 +47,13 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
     fps=integer(fps,"fps",1,60)
     duration=number(duration,"duration",1/fps,300)
     config={} if spec is None else read_json(spec)
-    if not isinstance(config,dict) or set(config)-{"controls","attachments"}:
-        fail("rig spec supports only controls and attachments")
+    if not isinstance(config,dict) or set(config)-{"controls","attachments","landmarks","draw_order"}:
+        fail("rig spec supports controls, attachments, landmarks and draw_order")
     controls=config.get("controls",[])
     attachments=config.get("attachments",{})
-    if not isinstance(controls,list) or len(controls)+len(rows)>100:
-        fail("invalid rig control count")
+    landmarks=config.get("landmarks",[])
+    if not isinstance(controls,list) or not isinstance(landmarks,list) or len(controls)+len(landmarks)+len(rows)>100:
+        fail("invalid rig control/landmark count")
     if not isinstance(attachments,dict):fail("attachments must map layer names to control IDs")
 
     layers=[];control_ids=set();art_names=set()
@@ -68,10 +69,23 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
         layers.append(layer)
     for layer in layers:
         if "parent" in layer and layer["parent"] not in control_ids:fail("unknown control parent")
+    landmark_ids=set()
+    for marker in landmarks:
+        if not isinstance(marker,dict) or set(marker)-{"id","point","parent"}:
+            fail("landmark requires id, point and parent control")
+        ident=_name(marker.get("id"),"landmark id")
+        if ident in control_ids or ident in landmark_ids:fail("duplicate control/landmark id")
+        parent=_name(marker.get("parent"),"landmark parent")
+        if parent not in control_ids:fail("unknown landmark parent control")
+        x,y=_pivot(marker.get("point"))
+        # Unlike full-canvas artwork controls, an anchor is a null with
+        # origin at the landmark, not a pivoted identity transform.
+        layers.append({"id":ident,"parent":parent,"transform":{"x":x,"y":y}})
+        landmark_ids.add(ident)
     for i,row in enumerate(rows):
         if not isinstance(row,dict):fail("layer must be an object")
         name=_name(row.get("name"),"layer name")
-        if name in art_names or name in control_ids:fail(f"duplicate layer/control name: {name}")
+        if name in art_names or name in control_ids or name in landmark_ids:fail(f"duplicate layer/control/landmark name: {name}")
         art_names.add(name)
         asset=row.get("asset")
         path=local_file(root,asset)
@@ -88,6 +102,14 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
             layer["parent"]=parent
         layers.append(layer)
     if set(attachments)-art_names:fail("attachment refers to an unknown artwork layer")
+    if "draw_order" in config:
+        order=config["draw_order"]
+        if (not isinstance(order,list) or len(order)!=len(art_names) or
+            any(not isinstance(name,str) for name in order) or set(order)!=art_names):
+            fail("draw_order must list every artwork layer exactly once, back to front")
+        z={name:i for i,name in enumerate(order)}
+        for layer in layers:
+            if layer["id"] in art_names:layer["z"]=z[layer["id"]]
     scene={"version":1,"canvas":{"width":w,"height":h,"fps":fps,"duration":duration,"background":"#00000000"},"layers":layers}
     # Validate using the actual scene loader before atomically creating the
     # destination without an overwrite. Temporary file lives beside assets.
@@ -105,7 +127,7 @@ def make_rig(manifest, spec=None, output="scene.json", fps=24, duration=2.0):
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("manifest",help="layers.json emitted by paint/import-ora")
-    p.add_argument("--spec",help="JSON for controls and named attachments; omit for plain layered scene")
+    p.add_argument("--spec",help="JSON controls, attachments, landmarks, draw order; omit for plain layered scene")
     p.add_argument("--out",default="scene.json",help="new JSON basename alongside manifest")
     p.add_argument("--fps",default=24,type=int)
     p.add_argument("--duration",default=2.0,type=float)

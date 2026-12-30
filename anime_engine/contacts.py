@@ -5,9 +5,10 @@ runtime IK solver, and original input tracks are unchanged.
 """
 from __future__ import annotations
 
+import bisect
 import math
 
-from .core import IDENTITY, Track, ease, fail, integer, matrix, multiply, number
+from .core import EASINGS, IDENTITY, Track, ease, fail, integer, matrix, multiply, number
 from .rig import IK, inv_affine, point
 
 
@@ -19,10 +20,47 @@ def _frame(value, name, fps, frames):
     return i
 
 
+def _xy(value, name, bound=1000000):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        fail(f"{name} must be [x,y]")
+    return tuple(number(v, name, -bound, bound) for v in value)
+
+
+def _path(value, start, end, fps, frames):
+    if not isinstance(value, list) or not 2 <= len(value) <= 2048:
+        fail("contact path: expected 2-2048 keyframes")
+    keys = []
+    for key in value:
+        if not isinstance(key, dict) or set(key) - {"t", "point", "ease"}:
+            fail("contact path key: expected t, point and optional ease")
+        i = _frame(key.get("t"), "contact path time", fps, frames)
+        if not start <= i <= end or keys and i <= keys[-1][0]:
+            fail("contact path keys must increase strictly within the interval")
+        easing = key.get("ease", "linear")
+        # A hard hold followed by a jump would disconnect a moving pen.
+        if not isinstance(easing, str) or easing not in EASINGS - {"hold"}:
+            fail("contact path needs continuous easing (no hold)")
+        keys.append((i, _xy(key.get("point"), "contact path point"), easing))
+    if keys[0][0] != start or keys[-1][0] != end:
+        fail("contact path must span the full start/end interval")
+    return keys
+
+
+def _path_at(keys, i):
+    j = bisect.bisect_right(keys, i, key=lambda key: key[0]) - 1
+    if j == len(keys) - 1:
+        return keys[j][1]
+    a, p, _ = keys[j]
+    b, q, mode = keys[j+1]
+    w = ease(mode, (i-a)/(b-a))
+    return tuple(u + (v-u)*w for u, v in zip(p, q))
+
+
 def bake_contacts(scene, contacts):
     """Modify an already copied/compiled scene, leaving its other tracks intact.
 
-    Contacts pin the two-bone IK chain endpoint in scene (not camera) space.
+    Contacts pin a two-bone IK endpoint or a target-local prop landmark
+    to a static or moving path in scene (not camera) space.
     The caller is responsible for validating asset paths and image geometry.
     """
     if not isinstance(contacts, list) or len(contacts) > 128:
@@ -82,9 +120,9 @@ def bake_contacts(scene, contacts):
     intervals = {}
     for contact in contacts:
         if not isinstance(contact, dict) or set(contact) - {
-            "target", "start", "end", "point", "fade_in", "fade_out"
+            "target", "start", "end", "point", "fade_in", "fade_out", "offset", "path"
         }:
-            fail("contact: expected target, start, end, optional point/fade_in/fade_out")
+            fail("contact: expected target, start, end, optional point/path/offset/fade_in/fade_out")
         name = contact.get("target")
         if not isinstance(name, str) or len(by_target.get(name, [])) != 1:
             fail("contact target must identify exactly one existing IK chain")
@@ -98,14 +136,14 @@ def bake_contacts(scene, contacts):
         outgoing = _frame(contact.get("fade_out", 0), "contact fade_out", fps, frames)
         if incoming + outgoing >= end - start:
             fail("contact fades must leave a nonzero fully locked interval")
-        anchor = contact.get("point")
-        if "point" in contact:
-            if not isinstance(anchor, (list, tuple)) or len(anchor) != 2:
-                fail("contact point must be [x,y] in scene pixels")
-            anchor = tuple(number(v, "contact point", -1000000, 1000000) for v in anchor)
+        if "point" in contact and "path" in contact:
+            fail("contact point and path are mutually exclusive")
+        anchor = _xy(contact["point"], "contact point") if "point" in contact else None
+        offset = _xy(contact.get("offset", [0, 0]), "contact offset", 100000)
+        path = _path(contact["path"], start, end, fps, frames) if "path" in contact else None
         intervals.setdefault(name, []).append({
             "start": start, "end": end, "fade_in": incoming,
-            "fade_out": outgoing, "anchor": anchor, "captured": anchor,
+            "fade_out": outgoing, "captured": anchor, "offset": offset, "path": path,
         })
 
     # Ascending tree depth means a shoulder/hip controlled by another locked
@@ -154,11 +192,16 @@ def bake_contacts(scene, contacts):
                 pin = entries[cursor]
                 if pin["start"] <= i <= pin["end"]:
                     parent = world(ids[name]["parent"], locals_, cache)
-                    # A captured anchor uses the authored target position at
-                    # the start of the interval, before modifying its track.
-                    if i == pin["start"] and pin["captured"] is None:
-                        pin["captured"] = point(parent, tr["x"], tr["y"])
-                    anchor = pin["captured"]
+                    # The grip's local rotation/scale is still authored. A
+                    # zero-translation target matrix maps its nib/landmark
+                    # offset into the IK chain parent's coordinates.
+                    dx, dy = point(matrix({**tr, "x": 0., "y": 0.}), *pin["offset"])
+                    if pin["path"] is not None:
+                        anchor = _path_at(pin["path"], i)
+                    else:
+                        if i == pin["start"] and pin["captured"] is None:
+                            pin["captured"] = point(parent, tr["x"] + dx, tr["y"] + dy)
+                        anchor = pin["captured"]
                     weight = 1.
                     if pin["fade_in"]:
                         weight = min(weight, (i - pin["start"]) / pin["fade_in"])
@@ -167,8 +210,8 @@ def bake_contacts(scene, contacts):
                     weight = ease("smooth", weight)
                     if weight:
                         x, y = point(inv_affine(parent), *anchor)
-                        tr["x"] += (x - tr["x"]) * weight
-                        tr["y"] += (y - tr["y"]) * weight
+                        tr["x"] += (x - dx - tr["x"]) * weight
+                        tr["y"] += (y - dy - tr["y"]) * weight
                         chain = by_target[name][0]
                         if weight == 1.:
                             u = locals_[chain.upper]
@@ -183,8 +226,15 @@ def bake_contacts(scene, contacts):
                         cache.clear()
                         if weight == 1.:
                             tip = point(world(chain.lower, locals_, cache), chain.b, 0.)
-                            if math.hypot(tip[0] - anchor[0], tip[1] - anchor[1]) > 1e-3:
-                                fail(f"{name}: locked endpoint misses anchor at frame {i}; adjust the pose or scale")
+                            wrist = point(parent, tr["x"], tr["y"])
+                            # Verify from the actual solved wrist, not merely
+                            # the requested target (unreachable IK clamps).
+                            a, b, c, d, _, _ = parent
+                            landmark = (tip[0] + a*dx + c*dy, tip[1] + b*dx + d*dy)
+                            if math.dist(tip, wrist) > 1e-3:
+                                fail(f"{name}: locked endpoint misses wrist target at frame {i}")
+                            if math.dist(landmark, anchor) > 1e-3:
+                                fail(f"{name}: locked landmark misses anchor at frame {i}; adjust the pose or scale")
 
             keys_by_target[name].append(
                 {"t": t, "x": tr["x"], "y": tr["y"], "ease": "linear"}

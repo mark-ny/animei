@@ -140,3 +140,86 @@ work budgets. Non-standard ORA blend modes and opacity groups remain unsupported
 the existing importer. For this proof the face and hair move as a whole;
 separate mouth cels and speech timings should be supplied through the existing
 mouth cue workflow for real dialogue.
+
+## Semantic landmarks and foreground ordering
+
+For a hand holding a prop, paint separate transparent layers for the palm,
+rear fingers, prop and foreground thumb/fingers. Avoid baking the whole grip
+into one sprite; independently rotating the prop will otherwise expose a
+cut-out or leave painted shadows on the wrong object. Name the relevant
+controls and mark the precise contact in the artwork's canvas coordinates:
+
+```json
+{
+  "controls": [
+    {"id": "wrist", "pivot": [320, 170]},
+    {"id": "pen", "pivot": [234, 115], "parent": "wrist"},
+    {"id": "thumb", "pivot": [277, 138], "parent": "wrist"}
+  ],
+  "attachments": {
+    "Palm": "wrist",
+    "Back Fingers": "wrist",
+    "Pen": "pen",
+    "Thumb Foreground": "thumb"
+  },
+  "landmarks": [
+    {"id": "pen_tip", "point": [164, 209], "parent": "pen"},
+    {"id": "pen_grip", "point": [234, 115], "parent": "pen"},
+    {"id": "finger_contact", "point": [234, 115], "parent": "thumb"}
+  ],
+  "draw_order": ["Desk", "Notebook", "Cuff", "Palm", "Back Fingers", "Pen", "Thumb Foreground"]
+}
+```
+
+The optional `landmarks` array creates invisible, asset-free v1 scene nodes
+with the specified local origin. The parent must be one of the explicitly
+declared controls. Each marker ID must be unique across controls, layers and
+other landmarks. Their point is in original art canvas coordinates, **not**
+a displacement relative to the control's pivot. At rest the full-canvas
+control matrices are identity. During animation, each landmark inherits
+its parent's world transform, so its world origin represents its moved point.
+Unlike art controls, markers use zero pivot. Inspect marker positions in
+Python or using the existing scene pose CLI:
+
+```python
+from anime_engine.core import Scene
+
+s = Scene("grip-motion.json")
+world, _ = s.world_matrices(0.5)
+pen_tip = world["pen_tip"][4:6]
+grip = world["pen_grip"][4:6]
+finger = world["finger_contact"][4:6]
+```
+
+Coordinates are scene pixels before the camera. The landmark is not paint or
+debug ink. It doesn't mask the image or participate in automatic collision
+solving. Use the points for measuring attachment alignment and planning authored
+poses or applicable IK constraints. Controls and landmarks count toward the
+existing 100-layer scene limit.
+
+Optional `draw_order` is an exact permutation of **all** original artwork
+layer names, back to front (even hidden artwork). It changes only the generated
+scene's z ordering, never the ORA or individual painted PNGs. Omit it to
+preserve the manifest order. The grip example deliberately places the pen
+between the rear fingers and the foreground thumb; this creates the
+overlap using real separate alpha-over layers, rather than a flattened fake
+shadow. A marker does not render or alter the depth order.
+
+### Original hand-and-pen proof
+
+```sh
+PYTHONPATH=. python examples/make_hand_demo.py renders/hand-grip
+python -m anime_engine validate renders/hand-grip/grip-motion.json
+python -m anime_engine preview renders/hand-grip/grip-motion.json --frame 6 --out renders/hand-grip/preview.png
+python -m anime_engine render renders/hand-grip/grip-motion.json --out renders/hand-grip/grip-proof.mp4
+```
+
+Open the generated `artwork.ora` to edit the seven separate raster layers or
+modify `examples/hand_grip/art.json` to edit the original shapes. Re-run into a
+new directory to avoid overwriting. The two-second original artwork study
+has a wrist gesture and small pen rotation about the grip; the grip and
+finger landmarks stay coincident during the gesture. It teaches grip
+registration and depth, not handwriting or anatomical simulation. For a hand
+opening, rotating edge-on or exchanging a prop, author matching new poses/cels
+and shot-specific depth orders. Dynamic z, animated masks and actual finger
+collision constraints are not part of this offline authoring feature.

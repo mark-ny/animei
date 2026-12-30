@@ -1,7 +1,9 @@
 # Rendering reliability and performance
 
-Animei uses the same authored transforms, mesh validation, bicubic resampler and
-layer composition whether the optional render cache is enabled or disabled.
+Animei uses the same authored transforms, mesh validation and layer composition
+whether the optional render cache is enabled or disabled. General transforms use
+Pillow bicubic interpolation; exact integer translations in the cache-enabled
+path can use byte-equivalent pixel copies (see below).
 It renders and streams one RGB frame at a time instead of retaining a sequence
 of full-resolution frames.
 
@@ -51,6 +53,21 @@ transform including camera, and exact inherited opacity in the same scene.
 Meshes are deliberately not cached: mesh deformation and fold checks still run.
 The cache cannot be shared across modified scene assets; source images should
 remain immutable throughout a render.
+
+For pure integer translations (identity linear transform, integral pixel
+coordinates), the cache may replace bicubic interpolation with an exact crop.
+Translucent artwork is still premultiplied and unpremultiplied using Pillow to
+preserve rounding and transparent pixel behavior. Fully opaque RGBA sources
+can be cropped directly, including zero-fill beyond their edges. This avoids
+repeated full-source premultiplication and interpolation when a large static
+background cannot fit a tiny cache. Opacity checks use a scene-scoped, bounded
+128-key weak-reference metadata cache, containing no raster buffers. All
+subpixel, scaled, rotated, skewed or extreme transforms stay on the existing
+bicubic path. Statistics expose `integer_crops`, `opaque_crops`,
+`opacity_checks` and `opacity_keys`. These counts are distinct from source
+cache hits and misses; opaque direct crops do not consult the premultiplied
+source cache. The optimization is opt-in with the cache; the default renderer
+remains unchanged.
 
 Start with 0 on memory-constrained systems, then compare with 8 or 16 MiB.
 The cache budget is not a total process memory limit. Large or continuously
@@ -164,3 +181,53 @@ speedup; in fact, the later uncached run was faster than both cached runs on
 this shared machine, so leave caching disabled unless profiling shows a benefit.
 The new policy can miss more early frames of a static shot because it
 requires an additional exact observation before caching a patch.
+
+
+### Contact calibration: tiny-cache integer translation
+
+The original neutral contact demo has two pinned ankles, a 540×960 opaque
+background, and moving articulated limbs. In a 12-frame Python cProfile
+using the 1 MiB cache, affine transform plus conversion accounted for 2.263 s
+of 2.579 s in frame rendering. Its background pixel buffer alone is about
+1.98 MiB, so the tiny cache could not admit that source or its patch. The
+integer crop path avoids unnecessary resampling without changing the image.
+
+Reproduce with the dedicated benchmark, optionally comparing a pristine
+checkout of the previous renderer:
+
+```sh
+PYTHONPATH=. python examples/benchmark_contact.py renders/contact-bench --cache-mib 1 --max-frames 24 --repeats 3
+PYTHONPATH=. python examples/benchmark_contact.py renders/contact-compare --cache-mib 4 --max-frames 24 --repeats 3 --before /path/to/previous/animei
+```
+
+Three fresh-process trials per configuration, alternating previous/current
+ordering on a shared Linux cloud worker (Python 3.12, Pillow 13.0.0, NumPy
+2.3.5), measured the first 24 frames of the original 540×960, 24 FPS contact
+scene. No video was encoded in these profile timings.
+
+| Cache | Renderer | Median frame render | Median peak RSS | Peak cached bytes | Source misses | Evictions |
+|---|---|---:|---:|---:|---:|---:|
+| 1 MiB | Previous | 3.7391 s | 30.910 MiB | 339,956 | 32 | 0 |
+| 1 MiB | Integer crop | 0.9136 s | 28.984 MiB | 339,956 | 8 | 0 |
+| 4 MiB | Previous | 0.9547 s | 31.012 MiB | 4,191,968 | 17 | 9 |
+| 4 MiB | Integer crop | 1.1851 s | 29.031 MiB | 2,413,556 | 8 | 0 |
+
+All sampled aggregate RGBA hashes matched, including the uncached initial
+profile:
+`5983db6aebd54428c6e62a77cde702a6402a5a2827a614fcf7a6d5beb0569afa`.
+The 1 MiB observed median decreased 75.6%, with 24 opaque crop operations
+avoiding repeated oversize-source conversions; at 4 MiB resident pixel
+buffers decreased 42.4% with no evictions, but median render time increased
+on the shared host. These small sequential samples are not universal speed
+or memory guarantees. Cache settings stay opt-in.
+
+A full four-second CLI MP4 export of the same contact scene at 4 MiB
+cache verified 96/96 H.264 frames for both previous and new renderers.
+All 96 decoded per-frame FFmpeg `framemd5` lines matched exactly.
+Observed total render+verification times were 6.71 s previous and 7.56 s
+current; encode/render stage 6.142 s previous and 5.502 s current. Neither
+timing is a controlled end-to-end speed claim. The new renderer used
+2,413,556 peak cached pixel bytes versus 4,191,968 previously. The full
+regression suite passed 42/42 tests, including opaque/translucent random
+pixel crops, out-of-bounds mapping, source immutability, fractional affine
+fallback, bounded metadata and verified MP4 export.

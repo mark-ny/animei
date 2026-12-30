@@ -105,6 +105,56 @@ class RenderingTests(unittest.TestCase):
         self.assertEqual(cache.stats()["patch_admissions"], 1)
         self.assertEqual(cache.stats()["evictions"], 1)
 
+    def test_integer_translation_crop_is_byte_exact(self):
+        import random
+        rng = random.Random(147)
+        size = (23, 19)
+        source = Image.new("RGBA", size)
+        source.putdata([(rng.randrange(256), rng.randrange(256), rng.randrange(256),
+                         rng.randrange(256)) for _ in range(size[0] * size[1])])
+        opaque = source.copy()
+        opaque.putalpha(255)
+        cache = PatchCache(1)
+        cache.bind(self.scene())
+        for image in (source, opaque):
+            before = image.tobytes()
+            for x, y in ((0, 0), (-3, 2), (15, -4), (200, 200), (-100, 0)):
+                for output in ((1, 1), (7, 9), (31, 29)):
+                    matrix = (1., 0., x, 0., 1., y)
+                    expected = image.transform(output, Image.Transform.AFFINE,
+                                               matrix, Image.Resampling.BICUBIC)
+                    actual = cache.transform(image, output, matrix)
+                    self.assertEqual(expected.tobytes(), actual.tobytes())
+                    # Later layer-opacity application must not mutate the source.
+                    actual.putalpha(42)
+                    self.assertEqual(image.tobytes(), before)
+        self.assertEqual(cache.stats()["integer_crops"], 30)
+        self.assertEqual(cache.stats()["opaque_crops"], 15)
+        self.assertEqual(cache.stats()["opacity_checks"], 2)
+        for matrix in ((1., 0., .25, 0., 1., -.5), (.9, 0., 0., 0., 1., 0.),
+                       (1., .01, 0., 0., 1., 0.)):
+            expected = source.transform((17, 17), Image.Transform.AFFINE,
+                                        matrix, Image.Resampling.BICUBIC)
+            self.assertEqual(cache.transform(source, (17, 17), matrix).tobytes(),
+                             expected.tobytes())
+        self.assertEqual(cache.stats()["integer_crops"], 30)
+
+    def test_opaque_crop_metadata_bounded_and_scene_scoped(self):
+        cache = PatchCache(1)
+        cache.bind(self.scene())
+        # Keep source objects alive, as the scene does; opaque metadata only,
+        # no premultiplied images admitted for direct-copy paths.
+        images = [Image.new("RGBA", (2, 2), (i, 0, 0, 255)) for i in range(160)]
+        for im in images:
+            cache.transform(im, (2, 2), (1., 0., 0., 0., 1., 0.))
+        stats = cache.stats()
+        self.assertEqual(stats["opaque_crops"], 160)
+        self.assertEqual(stats["opacity_keys"], 128)
+        self.assertEqual(stats["source_misses"], 0)
+        self.assertEqual(stats["peak_cached_bytes"], 0)
+        cache.bind(self.scene())
+        self.assertEqual(cache.stats()["opacity_keys"], 0)
+
     def test_profile_is_deterministic_and_validates_arguments(self):
         s = self.scene()
         a = profile(s, start=1, step=2, max_frames=3)

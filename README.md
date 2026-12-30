@@ -4,7 +4,14 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.4.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.5.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.5: pen contact and editable grip landmarks
+
+- Timed scene-coordinate contact paths and target-local offsets support a pen nib tracing two strokes while preserving authored hand orientation. See `docs/ACTING.md` and the original neutral `examples/pen_contact_demo.py`.
+- Editable grip landmarks and explicit artwork depth order preserve separate rear fingers, prop and foreground thumb. See `docs/AUTHORING.md` and `examples/hand_grip/`.
+- Optional PatchCache uses exact integer translation/crop fast paths; contact benchmark and decoded-pixel parity documented in `docs/PERFORMANCE.md`.
+- These are bounded 2D engineering features: no automatic finger articulation, collision solver, live deformation masks, production artwork or studio-quality guarantee.
 
 ## Version 0.4: contact-aware acting and artwork
 

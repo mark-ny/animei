@@ -1,0 +1,76 @@
+{
+  "controls": [
+    {
+      "id": "wrist",
+      "pivot": [
+        320,
+        170
+      ]
+    },
+    {
+      "id": "pen",
+      "pivot": [
+        234,
+        115
+      ],
+      "parent": "wrist"
+    },
+    {
+      "id": "thumb",
+      "pivot": [
+        277,
+        138
+      ],
+      "parent": "wrist"
+    }
+  ],
+  "attachments": {
+    "Palm": "wrist",
+    "Back Fingers": "wrist",
+    "Thumb Foreground": "thumb",
+    "Pen": "pen"
+  },
+  "landmarks": [
+    {
+      "id": "pen_tip",
+      "point": [
+        164,
+        209
+      ],
+      "parent": "pen"
+    },
+    {
+      "id": "pen_grip",
+      "point": [
+        234,
+        115
+      ],
+      "parent": "pen"
+    },
+    {
+      "id": "finger_contact",
+      "point": [
+        234,
+        115
+      ],
+      "parent": "thumb"
+    },
+    {
+      "id": "wrist_joint",
+      "point": [
+        320,
+        170
+      ],
+      "parent": "wrist"
+    }
+  ],
+  "draw_order": [
+    "Desk",
+    "Notebook",
+    "Cuff",
+    "Palm",
+    "Back Fingers",
+    "Pen",
+    "Thumb Foreground"
+  ]
+}

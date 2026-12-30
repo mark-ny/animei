@@ -66,8 +66,8 @@ stationary. The visual proof is deliberately simple enough to judge the mechanic
   secondary motion explicitly layers over it instead. For IK-controlled arms
   or legs, animate the target, not a rotation the solver would overwrite.
   For skinned mesh layers, animate the bones.
-- Only secondary channels become per-frame keys; primary acting poses remain
-  sparse editable points. The existing 10,000-keyframe limit applies per layer.
+- Primary acting poses remain sparse editable points; secondary and contact
+  channels are sampled to frame keys. The existing 10,000-keyframe limit applies per layer.
   Split long shots that exceed it.
 
 Python users can call `anime_engine.acting.compile_acting(scene_dict, recipe_dict)`
@@ -136,6 +136,69 @@ python -m anime_engine render renders/contact/scene.json --out renders/contact/p
 The four-second scene shifts and crouches over two planted ankles. The floor
 markers and boots stay still while the knees and body move. It demonstrates
 contact constraints, not a finished film or a complete walk-cycle generator.
+
+## Guide a pen nib or other grip landmark along a path
+
+A wrist target can have a rigidly attached prop with a precisely measured local
+landmark (for example, the pen nib). Specify its offset from the zero-pivot IK
+target and let the wrist follow the geometry while the grip keeps its authored
+rotation and scale.
+
+```json
+{
+  "version": 1,
+  "contacts": [
+    {"target": "grip", "start": 0.5, "end": 1.0, "offset": [25, 48],
+     "path": [
+       {"t": 0.5, "point": [169, 329]},
+       {"t": 0.75, "point": [216, 248], "ease": "smooth"},
+       {"t": 1.0, "point": [263, 329], "ease": "smooth"}
+     ]}
+  ]
+}
+```
+
+- `offset` is measured in **target-local pixels** from the wrist origin to
+  the landmark; default `[0,0]` preserves endpoint pinning. It is transformed
+  by the target's authored rotation/scale and the parent hierarchy, not by
+  the forearm rotation. Parent the grip/prop art to the target with matching
+  geometry. Use the existing IK solution and ensure the wrist remains in
+  reach on free-motion frames too; otherwise a target-parented grip could
+  detach from the solved arm.
+- `path` contains 2–2048 scene-space points at strictly increasing absolute
+  frame-grid times, starting exactly at the contact start and ending exactly
+  at the contact end. Linear interpolation is the default; each segment may
+  use the destination point's `smooth`, `ease-in` or `ease-out` easing.
+  Hold/jump segments are rejected; even a valid path may need slower timing.
+- `point` and `path` are mutually exclusive. Without either, the authored
+  landmark's position is captured at contact start. Fades still blend from
+  the preceding authored target trajectory to/from the contact path.
+- At full contact weight, the compiler checks both the solved wrist and the
+  projected landmark; a mathematically unreachable wrist fails even if its
+  prop tip appears reachable. The compiled local x/y channels are the only
+  tracks rewritten.
+- Authored rotation remains independent. Attach the hand palm, pen and
+  foreground fingers in that order for intentional occlusion; align the
+  grip's pivots and nib landmark with the actual artwork. For a no-fade
+  trace, match free-motion poses to the first and last path points to avoid
+  jumps on acquisition/release.
+
+Run a two-second original tabletop calibration. It reaches the page, traces
+two strokes to make an A, and lifts between strokes and at the end:
+
+```sh
+python examples/pen_contact_demo.py renders/pen
+python -m anime_engine.acting renders/pen/base.json renders/pen/acting.json --out renders/pen/scene.json
+python -m anime_engine validate renders/pen/scene.json
+python -m anime_engine rigcheck renders/pen/scene.json
+python -m anime_engine render renders/pen/scene.json --out renders/pen/proof.mp4
+```
+
+The example has manually authored progressive ink cels; contacts do not
+draw strokes or generate realistic hand poses automatically. Lift is staged
+as a 2D repositioning with no ink; the engine does not solve pressure, grip
+collision, finger articulation, or real depth. Treat the example as an
+engineering proof, not production character art.
 
 ## Production workflow
 
