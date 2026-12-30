@@ -1329,3 +1329,32 @@ scene asset budget. Both trims use the same source frame times and
 identical camera; the overlapping boundary redraw is pixel-identical.
 This is an asset-memory split of one continuous shot, not a visible
 editorial cut or a restart of the gait.
+
+### Pose-specific dialogue mouth banks and map contact
+
+`examples/explorer_map_dialogue_demo.py` uses two registered native
+original portrait drawings (attentive and front), each with its own
+A–H/X mouth bank and fixed native-resolution face crops. It synthesizes
+two explicitly original diagnostic sentences using local FFmpeg FLITE,
+not a real-person voice or a human-quality recording. The exact PCM
+phrase bounds and hash feed the dialogue anchoring compiler. The pinned
+official local Rhubarb 1.14.0 executable emits one common recognized
+cue timeline; each pose-specific mouth bank is independently baked to
+ordinary editable cels. No mouth-family substitution across head poses.
+
+The hard cut occurs in deliberately inserted zero-sample silence, not
+during speech. Each scene is first compiled against the actual registered
+PCM to enforce the dialogue hash/rate/sample count, then baked and made
+silent for use in the project timeline with the one unchanged master WAV.
+The pointing hand follows the map landmark via the bounded exact FK
+grip, with artist-authored approach and release, and independently
+timed eyes/brows/blink gestures tied to phrase edges.
+
+The example preserves the recognizable cue document and writes a separate
+artist-review document. For this exact known synthetic recording, the
+recognizer omits the first 'mark' lip closure; frame 26 is an explicit
+one-frame artist A closure before the D opening. The low-band transition
+and known script motivate this choice; exact phoneme alignment and human
+recognition accuracy are not established. Fully contained inserted
+zero-PCM intervals are independently checked for rest. The master stays
+unchanged by all visual editing.

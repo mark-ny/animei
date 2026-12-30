@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.24.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.25.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.25: pose-specific dialogue, registered map gesture and audio review
+
+- Original native medium-shot explorer portrait with independently authored attentive/front face drawings, registered pose-specific phoneme banks, a connected weighted sleeve and a map-pointing gesture. The two-shot dialogue example uses local synthetic speech, official Rhubarb mouth cues and an explicit artist mouth-cel correction; it does not establish real human phonetic accuracy. See `docs/DIALOGUE_PORTRAIT_ASSETS.md` and `docs/ACTING.md`.
+- Review a bounded project range as exact pre-AAC PCM, a waveform image and frame/sample JSON with selected authored mouth tracks, shot and clip timing, and optional artist annotations. Explicitly distinguishes absolute audio ranges from preview-relative sample rounding. See `docs/AUDIO_REVIEW.md`.
 
 ## Version 0.24: heel-toe stride, authored turn drawings and local setup doctor
 
