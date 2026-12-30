@@ -403,9 +403,18 @@ def render(scene, path, cache_mib=0):
                 "-r", str(scene.fps), "-i", "pipe:0"]
         recording = scene.audio
         audio_path = recording
-        if getattr(scene, "audio_clips", ()):
+        clips = getattr(scene, "audio_clips", ())
+        # Preview views expose an absolute source timeline sample window.
+        # Ordinary Scene and Project exports have no window and keep their
+        # original renderer/filter path unchanged.
+        window = getattr(scene, "_preview_audio_window", None)
+        if clips:
             from .audio_mixer import write_mix
-            audio_path = write_mix(scene, Path(folder) / "mix.wav")
+            if window is None:
+                audio_path = write_mix(scene, Path(folder) / "mix.wav")
+            else:
+                audio_path = write_mix(scene.source_project, Path(folder) / "mix.wav",
+                                       start_sample=window[0], end_sample=window[1])
         if recording:
             # Project masters are validated as PCM WAV; force that demuxer
             # and file-only access so a disguised playlist is never opened.
@@ -419,8 +428,17 @@ def render(scene, path, cache_mib=0):
             # then fit to the frame-authoritative sample count (pad with
             # silence or trim a longer recording, never stretch speech).
             samples = audio_samples(scene)
-            audio_filter = (f"aresample={AUDIO_RATE},asetpts=N/SR/TB,"
-                            f"apad=whole_len={samples},atrim=end_sample={samples}")
+            audio_filter = f"aresample={AUDIO_RATE},asetpts=N/SR/TB,"
+            if window is not None and not clips:
+                # Master is resampled from original project time zero first;
+                # padding before slicing preserves gaps beyond recording end.
+                start_sample, end_sample = window
+                audio_filter += (f"apad=whole_len={end_sample},"
+                                 f"atrim=start_sample={start_sample}:end_sample={end_sample},"
+                                 "asetpts=N/SR/TB,")
+            # The absolute source window and relative preview duration can
+            # differ by one sample at a fractional frame/sample clock.
+            audio_filter += f"apad=whole_len={samples},atrim=end_sample={samples}"
             args += ["-map", "1:a:0", "-af", audio_filter,
                      "-c:a", "aac", "-b:a", "160k"]
         args += ["-t", f"{scene.duration:.9f}", "-c:v", "libx264",

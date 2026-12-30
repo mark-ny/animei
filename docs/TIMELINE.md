@@ -245,6 +245,65 @@ lengths, as well as the aggregate video/audio decode checks. Programmatically
 Mixing does not infer syllable timestamps, lip-sync or automatic audio
 ducking, convert source files, or manage recording rights.
 
+## Render a review range (optional reduced-resolution MP4)
+
+For an artist checking the motion, lip timing or an edit without rendering
+the entire project, choose an exact half-open **project frame** range.
+This does not edit the manifest or the source scenes.
+
+```sh
+python -m anime_engine.preview render project.json --start 10 --end 31 --divisor 2 --out review.mp4 --cache-mib 32
+python -m anime_engine.preview verify project.json --start 10 --end 31 --divisor 2 --out review.mp4
+```
+
+- `start` is included, `end` excluded; both refer to the final project
+  timeline (after overlaps), not source-scene frame numbers. The example
+  displays 21 frames from original project frames 10–30. A review may
+  contain at most 300 frames and 15 seconds, whichever is tighter.
+- `divisor` defaults to 2: half-width and half-height. Use 4 for a smaller
+  proxy or 1 for original size. Reduced dimensions round down to an even
+  integer independently for H.264; use source dimensions divisible by the
+  divisor and by 2 if an exactly preserved aspect ratio is required.
+  No cropping or frame-rate change. Compose each original scene at its
+  original resolution/time first, then use Lanczos downsampling. Camera,
+  rig, original dissolve weights, all compositing and hard cuts stay intact
+  even if a range starts halfway through a dissolve. This is not a lower-
+  quality scene rasterizer or a guarantee of faster rendering.
+- Preview frame zero corresponds to the chosen project start. Reports give
+  each contributing shot's original source/project and new review ranges,
+  hard cuts in review frames, and visible/original dissolve ranges.
+  The original overlap weights are not reset to the new preview start.
+- Audio is sliced at the original project sample clock. The master mode
+  resamples from timeline zero before slicing, preserving silence padding;
+  the clip mode mixes only the selected sample interval with original
+  source offsets, gains, and fade envelopes. Neither fades nor audio
+  clips restart at the review's left edge. A gap in a project with audio
+  is a silent AAC track; an originally silent project remains video-only.
+- At a frame rate that does not divide 48 kHz, the independently rounded
+  absolute source sample window can differ by at most one sample from
+  the relative review duration's nearest sample count. The final tail is
+  trimmed or zero-padded by that one sample; no stretching. The verifier
+  checks the exact relative video PTS and complete decoded frame count,
+  AAC zero start, expected audio samples and continuous decoded timestamps.
+- Render creates a new local MP4 atomically after verification; existing
+  files are not overwritten. Verify is structural conformance, not a
+  cryptographic assertion that someone else's same-length MP4 depicts the
+  chosen shot. Regenerate or directly compare frames to verify content.
+
+The reproducible native-HD benchmark generates a 36-frame project with a
+dissolve and hard cut:
+
+```sh
+python examples/project_hd_benchmark.py renders/hd-review
+python -m anime_engine.preview render renders/hd-review/project.json --start 10 --end 31 --divisor 2 --out renders/hd-review/review.mp4 --cache-mib 32
+```
+
+The result is 540×960 at 12 FPS, 1.75 seconds: original project dissolve
+[12,16) is review [2,6), hard cut at original 28 is review frame 18,
+and the original audio window is [40,000,124,000) samples. Source artwork
+and both clip recordings in the benchmark are neutral original calibration
+assets, not third-party media.
+
 ## Deliberate bounds and limitations
 
 - One version-1 local manifest, at most 1 MiB, 1–100 shots. IDs are unique

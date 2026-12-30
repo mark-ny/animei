@@ -188,18 +188,23 @@ def _gain(clip, position, length):
     return level
 
 
-def write_mix(project, target):
+def write_mix(project, target, *, start_sample=0, end_sample=None):
     """Write exact stereo PCM16 timeline with bounded blocks, never whole PCM buffers.
 
     Each input is local 48k PCM. Clip source and destination frame boundaries
     use nearest-sample rounding independently; a one-sample mismatch at
     non-divisible fps is handled by trimming or zero-padding the clip tail.
+    Optional absolute project sample boundaries select a subrange without
+    restarting source trims, clip gains or fade envelopes.
     """
     clips = project.audio_clips
     if not clips:
         fail("project has no clip mixer")
     target = Path(target)
     frames = sample_at(project.frames, project.fps)
+    start_sample = integer(start_sample, "mix start sample", 0, frames - 1)
+    end_sample = integer(frames if end_sample is None else end_sample,
+                         "mix end sample", start_sample + 1, frames)
     if target.exists():
         fail("mix output already exists")
     created = False
@@ -219,8 +224,8 @@ def write_mix(project, target):
             out.setnchannels(2)
             out.setsampwidth(2)
             out.setframerate(RATE)
-            for base in range(0, frames, BLOCK):
-                stop = min(base + BLOCK, frames)
+            for base in range(start_sample, end_sample, BLOCK):
+                stop = min(base + BLOCK, end_sample)
                 accum = [0.0] * (2 * (stop - base))
                 for clip, raw, wav in readers:
                     start = max(base, clip.timeline_start_sample)

@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.11.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.12.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.12: artist-reviewed lip sync, cel registration and range previews
+
+- Use a trusted local Rhubarb installation, then correct specific quantized mouth frames non-destructively with baseline-bound artist reviews and explicit silence diagnostics. The optional real-runtime integration test verifies locally synthesized speech with official Rhubarb 1.14.0; it does not establish human-speech recognition accuracy. See `docs/ACTING.md`.
+- Align independently cropped or rotated character drawings to a reference canvas using explicit artist-supplied landmarks, review the fit visually and publish a separate registered PNG, ready for exposure-sheet cels. See `docs/REGISTRATION.md`.
+- Render selected timeline intervals at full, half or quarter resolution with original shot transitions and synchronized absolute audio windows. Review and verify the MP4 locally without exporting the entire project. See `docs/TIMELINE.md` and `docs/PERFORMANCE.md`.
 
 ## Version 0.11: editable exposure sheets and safer local lip sync
 

@@ -10,6 +10,7 @@ from pathlib import Path
 import tempfile
 
 from .core import MAX_FILE, MAX_FRAMES, MouthCues, Scene, fail, integer, number, read_json
+from .lip_review import baseline_hash, review_shapes
 
 
 def quantize(cues, fps, frames, offset=0., preserve_closures=True):
@@ -93,7 +94,7 @@ def quantize(cues, fps, frames, offset=0., preserve_closures=True):
     shapes = [shape for _, shape in winners]
     return shapes, {
         "fps": fps, "frames": frames, "cue_offset": offset,
-        "source_cues": len(source), "in_shot_cues": len(intervals),
+        "source_cues": len(source), "baseline_sha256": baseline_hash(shapes), "in_shot_cues": len(intervals),
         "outside_shot_cues": outside, "clipped_cues": clipped,
         "represented_cues": len(intervals) - len(misses),
         "unrepresented_cues": len(misses),
@@ -105,7 +106,7 @@ def quantize(cues, fps, frames, offset=0., preserve_closures=True):
     }
 
 
-def bake_file(scene_path, layer_id, output_path, preserve_closures=True):
+def bake_file(scene_path, layer_id, output_path, preserve_closures=True, review=None):
     """Validate local scene and write a new JSON beside it; return diagnostics."""
     target = Path(output_path)
     if target.is_symlink():
@@ -125,6 +126,9 @@ def bake_file(scene_path, layer_id, output_path, preserve_closures=True):
                            for a, b, s in actual["cues"].cues]}
     shapes, report = quantize(cues, source.fps, source.frames, actual["offset"],
                               preserve_closures)
+    if review is not None:
+        shapes, diagnostics = review_shapes(shapes, source.fps, review)
+        report["artist_review"] = diagnostics
     out = copy.deepcopy(data)
     baked = next(l for l in out["layers"] if l["id"] == layer_id)
     assets = baked.pop("mouths")
@@ -158,9 +162,13 @@ def main():
     p.add_argument("--layer", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--no-closure-rescue", action="store_true")
+    p.add_argument("--review", help="optional artist-authored correction/silence review JSON")
     a = p.parse_args()
     try:
-        print(json.dumps(bake_file(a.scene, a.layer, a.out, not a.no_closure_rescue), indent=2))
+        review = read_json(a.review) if a.review else None
+        if a.review and review is None:
+            fail("lip review must be a versioned object")
+        print(json.dumps(bake_file(a.scene, a.layer, a.out, not a.no_closure_rescue, review), indent=2))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         p.exit(1, f"lip_bake: {exc}\n")
 

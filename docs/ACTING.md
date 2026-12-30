@@ -570,3 +570,79 @@ and downstream editable cel pixels. This simulates the local recognizer
 interface only. No actual Rhubarb speech recognition was verified for
 the fixture, no downloaded model or remote service was used, and the
 diagnostic must not be presented as recognized speech.
+
+## Review and correct recognized mouth drawings
+
+The ordinary mouth bake reports a `baseline_sha256` identifying its full
+quantized frame-shape sequence. Save that baseline report, then author a
+separate review JSON when an artist needs to change a particular lip shape
+without modifying the raw recognizer result or losing edits on re-bake:
+
+```sh
+python -m anime_engine.lip_bake project/recognized-scene.json \
+    --layer mouth --out project/baseline-scene.json > project/baseline-report.json
+```
+
+An artist review file has the following structure (replace the illustrative
+hash with the exact `baseline_sha256` from the report):
+
+```json
+{
+  "version": 1, "fps": 24, "frames": 96,
+  "baseline_sha256": "<copy from baseline report>",
+  "silence": [{"start": 0.68, "end": 0.86}],
+  "corrections": [{"start_frame": 17, "end_frame": 20, "shape": "X"}]
+}
+```
+
+```sh
+python -m anime_engine.lip_bake project/recognized-scene.json \
+    --layer mouth --review project/artist-review.json \
+    --out project/corrected-scene.json > project/corrected-report.json
+```
+
+- The review must match the scene frame grid and exact baseline shape hash;
+  a stale review after retiming or re-recognition that changes the
+  quantized grid is rejected. Re-inspect
+  the new baseline instead of silently misapplying old patches.
+- Corrections are explicit, sorted, nonoverlapping **half-open frame
+  intervals** with an A–H or X drawing. Every selected frame receives the
+  authored drawing; all other frames preserve their baseline shape. Changes
+  are baked to ordinary held cels and the source cue JSON remains unchanged.
+  The pupil/eye, head, body, audio and other scene tracks also remain intact.
+- Optional `silence` intervals are **artist-declared shot seconds**, not a
+  detector. The report counts only frames whose whole exposure falls in
+  these intervals, not edge frames that may contain speech. This gives
+  useful before/after non-rest counts and up to 100 example frame indices;
+  the adapter does not infer that every quiet mouth must be closed.
+- The report's ordinary recognition/quantization metrics describe the
+  baseline. Its separate `artist_review` records requested/change counts,
+  baseline/final hashes and final frame-shape distribution, and silence
+  comparisons. No correction is attributed to the recognizer. The review
+  inputs are capped at 1,000 correction spans and 1,000 silence ranges;
+  the existing 1,000 final cel limit still applies.
+- This provides deterministic manual corrections, not phonetic confidence,
+  automated emotion inference or a substitute for art direction. Listen
+  to the actual authorized recording, inspect all drawings against it and
+  retain the original cues as a distinct source.
+
+Run the original local synthesized-speech demonstration with an **explicitly
+supplied trusted** Rhubarb executable and FFmpeg's flite filter:
+
+```sh
+PYTHONPATH=. python examples/lip_review_demo.py renders/lip-review \
+    --rhubarb /path/to/installed/rhubarb
+python -m anime_engine render renders/lip-review/baseline-scene.json \
+    --out renders/lip-review/baseline.mp4
+python -m anime_engine render renders/lip-review/corrected-scene.json \
+    --out renders/lip-review/corrected.mp4
+```
+
+The demonstration checks that all PCM sample values in the injected silent intervals
+are exactly zero, runs actual local phonetic recognition, and
+applies an explicit rest drawing to fully silent frames as an authored
+choice. No approximate handwritten speech shapes from the original
+diagnostic enter the recognized rig. It is a synthetic voice and neutral
+character calibration, not evidence of professional human-voice accuracy.
+The optional real-recognizer test can be run with the trusted executable
+path explicitly set as `ANIMEI_RHUBARB_TEST_BINARY`; otherwise it is skipped.

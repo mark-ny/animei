@@ -577,3 +577,54 @@ renderer passes the stricter verifier; the HD regression checks exact cached
 and uncached pixels at representative dissolve entry, mid-blend, exit and
 hard-cut frames. Verification is still structural, not authentication that
 an arbitrary video depicts the intended art.
+
+
+## Frame-range review export
+
+The local `anime_engine.preview` render/verify commands use the same
+frame composer and strict video/AAC verifier as ordinary project export.
+A review view selects exact original project frames (at most 300 frames
+and 15 seconds) and downsamples after compositing. This avoids rendering
+unselected video frames and reduces encoder image size for divisors 2/4;
+it does **not** reduce the size of the underlying scene rasterization,
+nor is it a general rendering speedup. The optional clip mixer processes
+only the selected absolute sample blocks; fade and source indices remain
+anchored to the original timeline. Legacy WAV master mode resamples from
+time zero before cropping the absolute sample window. Up to one tail
+sample is padded/trimmed for fractional frame rates.
+
+Reproduce:
+
+```sh
+python examples/project_hd_benchmark.py renders/hd-review
+python -m anime_engine.preview render renders/hd-review/project.json --start 10 --end 31 --divisor 2 --out renders/hd-review/review.mp4 --cache-mib 32
+python -m anime_engine.preview verify renders/hd-review/project.json --start 10 --end 31 --divisor 2 --out renders/hd-review/review.mp4
+```
+
+A shared-machine CLI run of the native 1080×1920 layered benchmark exported
+only original project frames [10,31) at 540×960, 12 FPS, 21/21 decoded frames,
+1.75 s. Dissolve range [12,16) became review [2,6); the hard cut at project
+28 became review 18. The selected project audio interval [40,000,124,000)
+became exactly 84,000 presentation samples and 84,992 decoded AAC samples
+(992 allowed codec tail samples). Independent `preview verify` passed.
+Observed encode+verify 19.65 s, encode 18.983 s, Python process peak RSS
+118.207 MiB, cache peak 21,811,200 bytes (not FFmpeg memory). These numbers
+are for the shorter, lower-resolution review, not a comparable full-scene
+optimization benchmark or a guarantee on other hardware.
+
+Independent decoding of all 21 review frames and comparison with separately
+composed native project frames 10–30 followed by Lanczos downsampling yielded
+mean RGB channel absolute error 1.466/255, worst per-frame mean 1.527/255.
+At review dissolve entry/exit (2 and 6), errors were 1.441 and 1.438/255;
+before/after the hard cut (17 and 18), 1.527 and 1.429/255 (expected lossy
+H.264). The raw 84,000-sample stereo mix for the range was **byte-identical**
+to the same interval extracted from the full project PCM mix. Actual AAC
+decoding preserved both channels' nonzero energy around the dissolve
+and right-only energy after the other clip ended. At the hard cut,
+review-relative 1.45–1.48 and 1.52–1.54 s RMS values were respectively
+0/4,295 and 0/4,452 left/right (low-level codec differences from the PCM
+reference are expected). Regression coverage also checks a one-frame 29 FPS
+preview whose absolute window has 1,656 samples but relative duration
+requires exactly 1,655, a silent gap in a clip mix, a 44.1 kHz master
+recording's absolute pulse placement/padded tail, and immutable source
+frame blending when a review begins halfway through a dissolve.
