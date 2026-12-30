@@ -1463,3 +1463,40 @@ Use the original courier's `courier-scene.json` and
 output directory, preview the opening, crouch/contact and payoff,
 then render and verify the silent native-HD scene with the ordinary
 CLI. No new voice or music is implied.
+
+### Refined cross-body capsule hold
+
+`examples/courier_tucked_retrieval_demo.py` revisits the original adult
+courier with a narrower recovery stance and a more tucked elbow. The
+new authored arm guide lifts the capsule clear of the step first,
+then brings the forearm across the body to hold the capsule in front
+of the torso. The prop moves with the actual hand rather than forcing
+the arm to follow an arbitrary high/outward target. The other shoulder
+does not flare as far during the crouch, and the independently re-inked
+inspect gaze is directed toward the central object.
+
+The example uses existing acting tools in three explicit stages:
+solve the initial exact stationary handle contact, author the
+post-contact shoulder/elbow/wrist angle guide from those resolved
+angles, then calculate an independent local prop control track from
+the guide's evaluated hand matrix. A final existing FK grip compile
+checks the same moving pin and orientation. The guide is not an
+automatic dynamics, anatomy or contact-pressure solver. It deliberately
+keeps the same bend branch. Every authored sample remains editable in
+the ordinary scene/recipe documents, and the report checks that the
+final locked arm follows the selected guide waypoints numerically.
+
+The artist's paired sleeve drawings use the same weighted geometry;
+identity opacity parents switch the corrected elbow paint at the linked
+crouch pose, without animating a skin layer's transform. The corrected
+boot soles are evaluated against the actual floor using visible source
+alpha pixels, not just invisible foot controls. Grounded support,
+capsule grip, joint gaps, sleeve visibility, pose exposures and final
+native pixels are reviewed independently. A numerical pass does not
+imply realistic human weight, anatomical correctness or studio-grade
+character animation.
+
+Compare the original and refined native decoded shots at matched
+source frame indices to evaluate posture and contact. The revised
+trajectory is an intentional new authored performance, not a
+same-pose pixel A/B test of art alone.

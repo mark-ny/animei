@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.31.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.32.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.32: refined retrieval posture and consecutive-frame motion review
+
+- Revise the original courier’s shoulder, hand, boot and compressed-sleeve artwork with paired registered ink and unchanged mesh geometry. An authored tucked retrieval path narrows the stance and holds the prop closer to the torso, with grounded feet and grip alignment checked. Actual matched frames demonstrate the changes; the artwork remains stylized, not a studio-quality guarantee. See `docs/COURIER_REFINEMENT.md` and `docs/ACTING.md`.
+- Inspect consecutive native frames in a bounded local report: exact adjacent visible/alpha changes, projected rigid-control displacement, speeds and accelerations, source exposure changes and user-selected advisory thresholds. Review actual frames and context; these measurements are not an aesthetic score or deformed-mesh tracking. See `docs/MOTION_REVIEW.md`.
 
 ## Version 0.31: original grounded courier animation and optional exact held-frame reuse
 
