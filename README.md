@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.29.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.30.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.30: artist keyframe requests, registered asset intake and shot revision
+
+- Generate an offline keyframe editor for selected existing numeric tracks. Queue explicit value/easing or move/copy operations, inspect before/after curves and download an inert request for the guarded plan/apply CLI. No automatic application. Actual lockbox light timing and preserved hand motion were independently verified; real browser acceptance remains pending. See `docs/KEYFRAME_EDITOR.md`.
+- Import explicitly selected original PNG drawings and flat OpenRaster layers into a new aligned, registered scene and rig with declared offsets, pivots, held variants and validated contact pins, retaining exact source pixels. See `docs/ASSET_INTAKE.md`.
+- Substitute a single revised shot into an independently copied project while preserving other shots, timeline trims, transitions and audio references. Inspect and verify a checksum-bound plan before applying; render and review the revised output independently. See `docs/SHOT_REPLACE.md`.
 
 ## Version 0.29: local review workbench, asset inspection and keyframe editing
 

@@ -11,6 +11,17 @@ from anime_engine.workbench import build,verify
 from anime_engine.workbench_ui import page
 
 
+def _node18():
+    """Optional JS test only: the workbench's installed runtime is Python/browser."""
+    executable=shutil.which('node')
+    if executable is None:return None
+    try:
+        result=subprocess.run([executable,'--version'],capture_output=True,text=True,check=True,timeout=3)
+        match=re.fullmatch(r'v(\d+)\.\d+\.\d+(?:[-+].*)?',result.stdout.strip())
+        return executable if match and int(match.group(1))>=18 else None
+    except (OSError,subprocess.SubprocessError):return None
+
+
 class WorkbenchTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name);self.addCleanup(self.temp.cleanup)
@@ -33,8 +44,8 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(json.loads((target/'artifact-01.json').read_text()),json.loads(self.artifact.read_text()))
         with Image.open(target/'artifact-02.png') as image:self.assertEqual(image.size,(32,48))
         self.assertEqual(verify(target)['files'],4)
-        if shutil.which('node'):
-            smoke=subprocess.run(['node',str(Path(__file__).with_name('workbench_ui_smoke.js')),str(target/'index.html')],capture_output=True,text=True,check=True,timeout=10)
+        if node:=_node18():
+            smoke=subprocess.run([node,str(Path(__file__).with_name('workbench_ui_smoke.js')),str(target/'index.html')],capture_output=True,text=True,check=True,timeout=10)
             self.assertTrue(json.loads(smoke.stdout)['ok'])
         with self.assertRaises(ValueError):build(self.project,target,frame_range=[1,6])
         (target/'artifact-01.json').write_text('{}')
@@ -78,6 +89,14 @@ class WorkbenchTests(unittest.TestCase):
         target=self.root/'valid';build(self.project,target,frame_range=[0,2],divisor=1,artifacts=[('note',self.artifact)])
         manifest=json.loads((target/'workbench.json').read_text());manifest.pop('bundle_sha256');manifest['artifacts'][0]['file']='../outside.json';manifest['bundle_sha256']=_digest(manifest);(target/'workbench.json').write_text(json.dumps(manifest))
         with self.assertRaisesRegex(ValueError,'invalid local artifact name'):verify(target)
+
+    def test_optional_node_runtime_gate(self):
+        with patch('shutil.which',return_value=None):self.assertIsNone(_node18())
+        with patch('shutil.which',return_value='/usr/bin/node'):
+            for version,expected in [('v16.20.2',None),('v18.0.0','/usr/bin/node'),('v24.1.0','/usr/bin/node'),('unknown',None)]:
+                with patch('subprocess.run',return_value=subprocess.CompletedProcess([],0,stdout=version,stderr='')):
+                    self.assertEqual(_node18(),expected)
+            with patch('subprocess.run',side_effect=OSError):self.assertIsNone(_node18())
 
     def test_static_accessibility_and_csp_structure(self):
         class Inspect(HTMLParser):
