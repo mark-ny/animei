@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.20.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.21.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.21: linked expressions, three-quarter staging and optional low-memory meshes
+
+- Compile linked, pose-specific head, eye, brow and mouth drawings atomically so mutually registered face variants switch together. An independently drawn native three-quarter explorer performs a two-shot lantern reaction. See `docs/THREE_QUARTER_EXPLORER.md` and `docs/ACTING.md`.
+- Opt into bounded private mesh texture windows using `ANIMEI_MESH_TEXTURE_WINDOW=1`; original full-texture behavior remains default. Tested native full-body frames match exactly with lower sampled process memory, but throughput may be slower. See `docs/PERFORMANCE.md`.
 
 ## Version 0.20: grounded full-body acting, geometry revisions and guided studio
 

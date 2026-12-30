@@ -85,8 +85,9 @@ def inspect_resources(source, *, scope="scene", cache_mib=0, max_tracked_mib=Non
     """Inventory source pixels and worst simultaneous source/surface/cache pool.
 
     The full configured cache allocation is a reservation, not measured use.
-    Excludes decoder scratch, transient patches, matte/blend scratch, conversion,
-    Python metadata, allocator overhead and the external encoder. A successful
+    Excludes private premultiplied mesh sampling textures, decoder scratch,
+    transient patches, matte/blend scratch, conversion, Python metadata,
+    allocator overhead and the external encoder. A successful
     policy comparison is NOT a guarantee of fitting into process RAM.
     """
     cache_mib = integer(cache_mib, "cache MiB", 0, 128)
@@ -136,7 +137,7 @@ def inspect_resources(source, *, scope="scene", cache_mib=0, max_tracked_mib=Non
         "limitations": [
             "Validated using the ordinary local scene/project loader; this is not an early OOM guard.",
             "Tracked bytes = retained decoded RGBA source canvases + full RGBA output/dissolve surfaces + configured cache reservation.",
-            "Excluded: temporary decoder/raster/matte/blend/encoding buffers, Python metadata, allocator and FFmpeg memory.",
+            "Excluded: private mesh sampling textures, temporary decoder/raster/matte/blend/encoding buffers, Python metadata, allocator and FFmpeg memory.",
             "Outside-alpha-bounds bytes are a diagnostic only, not a safe crop or predicted savings; registered pivots, cels and mesh coordinates must be preserved.",
             "Does not render frames or judge pose, fidelity, speech or visual quality.",
         ]

@@ -1,6 +1,7 @@
 """Two-joint IK and skinned 2D mesh deformation; no external models or services."""
 from __future__ import annotations
 import math
+import os
 from .core import number, integer, fail, multiply, matrix, Track, IDENTITY
 
 def point(m,x,y):
@@ -87,6 +88,33 @@ class Mesh:
                 translated.append({"t":frame["t"],"opacity":number(frame["value"],"morph value",0,1),"ease":frame.get("ease","smooth")})
             self.morph_tracks[k]=Track({"opacity":0},translated,duration,{"opacity":0})
         self._texture=None
+        self._texture_origin=(0,0)
+        # Source vertices remain in the full registered artwork coordinate
+        # system. Only the private float32 sampling backing is windowed.
+        # Barycentric interpolation admits a -1e-8 edge tolerance; legal
+        # vertices are bounded to the original image and <=8192. A two-pixel
+        # apron covers that tiny extrapolation, the -0.5 pixel-center offset
+        # and the bilinear neighbor. Clamp to the original image boundary.
+        # Opt in per process: measured memory is much lower on sparse
+        # registered meshes, but the extra index guard/offset work may cost
+        # throughput. Preserve the existing full backing by default.
+        mode=os.environ.get("ANIMEI_MESH_TEXTURE_WINDOW","0")
+        if mode not in ("0","1"):fail("ANIMEI_MESH_TEXTURE_WINDOW must be 0 or 1")
+        self._texture_window=(0,0,image.width,image.height)
+        if mode=="1":
+            self._texture_window=(
+                max(0,math.floor(min(x for x,y in self.vertices))-2),
+                max(0,math.floor(min(y for x,y in self.vertices))-2),
+                min(image.width,math.ceil(max(x for x,y in self.vertices))+2),
+                min(image.height,math.ceil(max(y for x,y in self.vertices))+2))
+
+    def _prepare_texture(self,np,*,full=False):
+        left,top,right,bottom=(0,0,self.image.width,self.image.height) if full else self._texture_window
+        source=self.image if (left,top,right,bottom)==(0,0,self.image.width,self.image.height) else self.image.crop((left,top,right,bottom))
+        arr=np.asarray(source,dtype=np.float32)/255
+        arr[:,:,:3]*=arr[:,:,3:4]
+        self._texture=arr
+        self._texture_origin=(left,top)
 
     def deform(self,t,layer,pose,bind,camera):
         qs=list(self.vertices)
@@ -123,10 +151,10 @@ class Mesh:
         top=max(0,math.floor(min(y for x,y in dest)));bottom=min(h,math.ceil(max(y for x,y in dest)))
         if right<=left or bottom<=top:return None
         if (right-left)*(bottom-top)>16_777_216:fail("mesh render budget exceeded")
-        if self._texture is None:
-            arr=np.asarray(self.image,dtype=np.float32)/255
-            arr[:,:,:3]*=arr[:,:,3:4];self._texture=arr
-        tex=self._texture;th,tw=tex.shape[:2]
+        if self._texture is None:self._prepare_texture(np)
+        tex=self._texture;tex_left,tex_top=self._texture_origin
+        th,tw=self.image.height,self.image.width
+        cropped=(tex_left!=0 or tex_top!=0 or tex.shape[:2]!=(th,tw))
         image=np.zeros((bottom-top,right-left,4),np.uint8); covered=np.zeros(image.shape[:2],bool)
         for tr in self.triangles:
             s=[self.vertices[i] for i in tr];d=[dest[i] for i in tr]
@@ -147,6 +175,17 @@ class Mesh:
             sx=np.clip(sx,0,tw-1);sy=np.clip(sy,0,th-1)
             ix=np.floor(sx).astype(int);iy=np.floor(sy).astype(int)
             fx=(sx-ix)[:,None];fy=(sy-iy)[:,None];nx=np.minimum(ix+1,tw-1);ny=np.minimum(iy+1,th-1)
+            # Keep all source clipping, floors and interpolation fractions
+            # in original full-image coordinates. Translate integer indices
+            # only after those computations, never the floating samples.
+            # A guard retains exact legacy behavior if a future unusual
+            # numerical edge case leaves the conservative sampling window.
+            if cropped and (int(ix.min())<tex_left or int(iy.min())<tex_top or
+                    int(nx.max())>=tex_left+tex.shape[1] or int(ny.max())>=tex_top+tex.shape[0]):
+                self._prepare_texture(np,full=True)
+                tex=self._texture;tex_left=tex_top=0;cropped=False
+            if cropped:
+                ix=ix-tex_left;nx=nx-tex_left;iy=iy-tex_top;ny=ny-tex_top
             rgba=(tex[iy,ix]*(1-fx)*(1-fy)+tex[iy,nx]*fx*(1-fy)+tex[ny,ix]*(1-fx)*fy+tex[ny,nx]*fx*fy)
             a=rgba[:,3:4];rgb=np.divide(rgba[:,:3],a,out=np.zeros_like(rgba[:,:3]),where=a>1e-7)
             pixels=np.clip(np.rint(np.concatenate([rgb,a*opacity],axis=1)*255),0,255).astype(np.uint8)

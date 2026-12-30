@@ -12,11 +12,28 @@ def expand_performance(performance, layers, fps, frames):
     This does not generate art, infer speech, or override mouth cue tracks.
     """
     if (not isinstance(performance, dict) or not {"states", "cues"} <= performance.keys()
-            or set(performance)-{"states","cues","dialogue"}):
-        fail("performance requires states and cues, optional dialogue")
+            or set(performance)-{"states","cues","dialogue","cel_sets"}):
+        fail("performance requires states and cues, optional dialogue and cel_sets")
     grid = dialogue_grid(performance["dialogue"], fps, frames) if "dialogue" in performance else None
     groups = performance["states"]
-    if not isinstance(groups, dict) or not 1 <= len(groups) <= 100:
+    linked = performance.get("cel_sets", {})
+    if not isinstance(groups, dict) or not isinstance(linked, dict) or len(linked)>32:
+        fail("performance states/cel_sets must be objects; at most 32 cel sets")
+    groups = dict(groups)
+    set_layers={}
+    for name, bank in linked.items():
+        if not isinstance(name,str) or not name or not isinstance(bank,dict) or not 2<=len(bank)<=32:
+            fail("cel set requires a name and 2–32 linked drawing states")
+        parts=None
+        for state, drawings in bank.items():
+            if not isinstance(state,str) or not state or not isinstance(drawings,dict) or not 2<=len(drawings)<=24:
+                fail("cel set state requires 2–24 registered layers")
+            if parts is None:parts=set(drawings)
+            elif set(drawings)!=parts:fail("cel set states must contain identical layers")
+        if parts & groups.keys():fail("cel set layers must not overlap independent or other cel-set layers")
+        set_layers[name]=parts
+        for part in sorted(parts):groups[part]={state:drawings[part] for state,drawings in bank.items()}
+    if not 1 <= len(groups) <= 100:
         fail("performance states needs 1-100 separate static layers")
     for layer_id, states in groups.items():
         if layer_id not in layers:
@@ -34,9 +51,10 @@ def expand_performance(performance, layers, fps, frames):
     beats = []
     changes = {name: {} for name in groups}
     last = -1
+    initialized=set()
     for cue in events:
-        if not isinstance(cue, dict) or set(cue) - {"frame", "anchor", "pose", "blend_frames", "ease", "cels"}:
-            fail("performance cue expects frame or dialogue anchor, optional pose/blend_frames/ease and cels")
+        if not isinstance(cue, dict) or set(cue) - {"frame", "anchor", "pose", "blend_frames", "ease", "cels", "sets"}:
+            fail("performance cue expects frame or dialogue anchor, optional pose/blend_frames/ease, cels and sets")
         if "anchor" in cue:
             if grid is None or "frame" in cue:
                 fail("dialogue anchor requires dialogue metadata and no absolute frame")
@@ -58,6 +76,18 @@ def expand_performance(performance, layers, fps, frames):
         elif {"blend_frames", "ease"} & cue.keys():
             fail("performance blend/ease requires a pose")
         cels = cue.get("cels", {})
+        if not isinstance(cels,dict):fail("performance cels must be an object")
+        cels=dict(cels)
+        protected=set().union(*set_layers.values())
+        if protected & cels.keys():fail("linked cel-set layers cannot be changed independently")
+        atomic=cue.get("sets", {})
+        if not isinstance(atomic,dict) or set(atomic)-linked.keys():
+            fail("performance cue sets must name linked cel sets")
+        for name,state in atomic.items():
+            if not isinstance(state,str) or state not in linked[name]:fail("unknown cel set state")
+            if name not in initialized and frame != 0:fail("cel set must initialize at frame zero")
+            initialized.add(name)
+            cels.update({part:{"state":state} for part in sorted(set_layers[name])})
         if not isinstance(cels, dict) or set(cels) - groups.keys():
             fail("performance cue cels must name registered expression layers")
         if "pose" not in cue and not cels:
@@ -75,6 +105,7 @@ def expand_performance(performance, layers, fps, frames):
             if at in changes[name]:
                 fail(f"{name}: colliding expression cues at frame {at}")
             changes[name][at] = groups[name][state]
+    if initialized != set(linked):fail("each cel set requires initial frame-zero cue")
     schedules = {}
     for name, events in changes.items():
         if not events:

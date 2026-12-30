@@ -1070,8 +1070,9 @@ arguments exit 2, valid reports within the requested budget exit 0.
 
 This is a planning ledger, **not a total RSS estimate or protective OOM limit**.
 It performs ordinary scene/project validation including full sprite decode.
-It excludes temporary decoder, affine/raster, matte/blend, RGB conversion and
-encoder buffers, Python objects, allocator overhead and FFmpeg's separate
+It excludes private premultiplied mesh sampling textures, temporary decoder,
+affine/raster, matte/blend, RGB conversion and encoder buffers, Python objects,
+allocator overhead and FFmpeg's separate
 process. Passing the ledger does not imply the scene fits in a machine's RAM.
 Profile and render a short native preview to measure actual working-set use,
 leave practical headroom, then verify the final output and review motion.
@@ -1088,3 +1089,78 @@ all eight frames decoded correctly, and independent verify passed. Actual
 Python process peak RSS was 290.80 MiB (excluding FFmpeg). The gap illustrates
 why an inventory budget is not a machine-memory guarantee. This test did not
 modify source registration, optimize raster code or assert a speedup.
+
+## Optional geometry-bounded mesh sampling textures
+
+A mesh still validates and retains its original registered RGBA source and all
+authored coordinates. With `ANIMEI_MESH_TEXTURE_WINDOW=1`, the private
+premultiplied float32 sampling texture covers only the mesh's fixed source
+vertex extent plus a conservative two-pixel
+apron, clipped to the original image bounds. This is **not** a crop or rewrite
+of the artist's source, not an alpha-bounds crop, and does not change mesh
+vertices, UV coordinates, morphs, pivots, skin weights or layer registration.
+All bilinear samples still compute the same global clamped source coordinates,
+integer floors, neighboring indices, floating-point fractions and interpolation
+arithmetic. Only the final integer texture lookup is offset into the smaller
+backing. A guard falls back to the full original texture if an unexpected
+sample ever leaves the conservative window. Meshes spanning most of the
+image naturally retain nearly all of their original private texture memory.
+
+The source vertex bound and rasterizer's small barycentric edge tolerance imply
+less than one pixel of possible extrapolation from the fixed source triangle.
+The two-pixel apron covers that tolerance, the half-pixel-center adjustment,
+and the adjacent bilinear sample. Exact tests compare the window with the
+full-texture path for fractional vertices, clipped destinations, varying
+opacity, morphs, transparent pixels with hidden RGB, the 8192-coordinate
+boundary, images touching the original borders, and forced full fallback.
+
+The default (unset or `0`) keeps the original full-texture sampling path;
+the extra per-triangle crop lookup is not used. This opt-in process setting is available to
+ordinary scene/project exports, previews and profiles without changing the
+scene JSON, artist assets, project revisions or dependency hashes. Invalid
+values fail when loading a mesh. For a memory-constrained machine, use:
+
+```sh
+ANIMEI_MESH_TEXTURE_WINDOW=1 python -m anime_engine render shot.json --out shot.mp4
+ANIMEI_MESH_TEXTURE_WINDOW=1 python -m anime_engine render-project project.json --out project.mp4
+```
+
+Reproduce the exact local comparison in fresh processes:
+
+```sh
+# Use the same original scene path, Pillow and optional NumPy in both runs.
+ANIMEI_MESH_TEXTURE_WINDOW=0 PYTHONPATH=. python examples/benchmark_mesh_texture.py /path/to/shot.json --samples 9
+ANIMEI_MESH_TEXTURE_WINDOW=1 PYTHONPATH=. python examples/benchmark_mesh_texture.py /path/to/shot.json --samples 9
+# Full raw parity for a bounded scene: sample every original frame (repeat in both modes).
+ANIMEI_MESH_TEXTURE_WINDOW=1 PYTHONPATH=. python examples/benchmark_mesh_texture.py /path/to/shot.json --samples 66
+```
+
+Compare raw SHA-256 only for the same source bytes, frames and dependency
+versions. The benchmark includes per-frame hashes, retained mesh texture array
+bytes and Python process peak RSS, but not FFmpeg process memory. Run in fresh
+processes in alternating order for useful timing comparisons. Timing varies
+with shared CPU and memory load; this is a measured **memory** improvement,
+not a universal rendering speedup.
+
+On the original native 1080×1920 full-body 66-frame explorer shot (four
+80-triangle skinned meshes, 24 unique full-canvas RGBA assets), nine sampled
+frames matched exactly in all six fresh baseline/revised processes:
+`59bfd1d87835695dd50cb8958cf4cc2b2b125e057bf31bf2838b3e7b8529a4ab`.
+The retained private mesh textures fell from 132,710,400 to 6,119,904 bytes
+(95.39% less). Three baseline process RSS readings were 398.555, 398.309 and
+398.316 MiB; revised readings were 248.500, 249.164 and 249.402 MiB (37.45%
+lower median). Original decoded RGBA source canvases were unchanged.
+The sampled render wall times varied markedly: baseline 8.539 / 13.149 /
+17.085 s, revised 9.536 / 14.781 / 18.284 s, under concurrent shared test
+work. All sampled revised wall times were higher in these trials. Full
+66-frame raw runs matched every frame exactly (aggregate SHA-256
+`7e0444f9ffcc67e16fc322b74e28684f69998c10328e8b900f323a64fd3cf16d`),
+with process RSS 398.445 versus 264.434 MiB and sampled full raw render wall
+time 94.63 versus 145.47 s. The full native MP4s were byte-identical
+(SHA-256 `2d0a600687a5352fbdcc926891f843f33bc77d835b70e025bde5670360221c5a`);
+all 66 frames independently decoded and decoded RGB byte hashes matched.
+Actual full export peak process RSS was 401.59 versus 266.133 MiB.
+The direct raster-only measurements also suggested possible extra sampling
+work, so the bounded-memory mode is explicit and the legacy path remains the
+default. These measured values apply to this one workload, never total host
+RAM, and no speedup is asserted.

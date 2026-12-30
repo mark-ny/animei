@@ -1209,3 +1209,43 @@ at 12 fps with a right-foot swing, crouch, lantern handle contact, lift,
 rise and a left-foot recovery step. The shadow moves with the stance
 rather than sliding independently. This example's choreography is explicitly
 authored to this rig, not universal automatic animation.
+
+### Linked drawing sets for pose-specific expression art
+
+When a three-quarter head, eye, brow and mouth redraw uses a different
+registration from the previous pose, switching individual files by
+independent timing can create a mismatched face. Define an atomic cel set
+inside a performance recipe:
+
+```json
+{
+  "states": {},
+  "cel_sets": {
+    "face": {
+      "down": {"head-art":"head-down.png","eyes-art":"eyes-down.png",
+               "brows-art":"brows-down.png","mouth-art":"mouth-down.png"},
+      "up": {"head-art":"head-up.png","eyes-art":"eyes-up.png",
+             "brows-art":"brows-up.png","mouth-art":"mouth-up.png"}
+    }
+  },
+  "cues": [
+    {"frame":0,"sets":{"face":"down"}},
+    {"frame":34,"sets":{"face":"up"}}
+  ]
+}
+```
+
+Each named set has 2–32 complete drawing states, each containing the same
+2–24 static artwork layers. Initialize every linked set at frame zero.
+All its members switch together, without offsets; separate ordinary
+`states` and `cels` remain available for unrelated layers. The compiler
+rejects overlapping groups, missing members, independent changes to linked
+layers, and unknown states. Redraw registration and artistic consistency
+are authored, not inferred. The result is an ordinary editable cel
+schedule, not synthesized in-between drawing.
+
+`examples/explorer_linked_reaction_demo.py` uses independently drawn
+native 3/4 explorer down/up face banks and a two-shot hard cut on the
+lantern glow and upward reaction, with artist-declared grip/prop/head
+landmarks. The original bent sleeve is a single rigid drawing, so only
+shoulder/torso motion is authored; no invented elbow deformation.
