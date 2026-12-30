@@ -3,6 +3,7 @@ from __future__ import annotations
 import bisect
 import json
 import math
+import os
 from pathlib import Path
 from PIL import Image, ImageColor
 
@@ -141,6 +142,9 @@ class Scene:
         self.size=(self.width,self.height);self.background=rgba(c.get("background","#10131c"))
         self.camera=Track(d.get("camera",{}).get("transform"), d.get("camera",{}).get("keyframes"), self.duration)
         self.assets={};self.bboxes={};self.total_pixels=0
+        affine_mode=os.environ.get("ANIMEI_AFFINE_WINDOW","0")
+        if affine_mode not in ("0","1"):fail("ANIMEI_AFFINE_WINDOW must be 0 or 1")
+        self._affine_window=affine_mode=="1"
         self.audio=local_file(self.root,d["audio"]) if "audio" in d else None
         self.layers=[];self.ids={}
         layers=d.get("layers",[])
@@ -284,8 +288,13 @@ class Scene:
         inv=inverse(m);A,C,E,B,D,F=inv
         inv=(A,C,E+A*left+C*top,B,D,F+B*left+D*top)
         size=(right-left,bottom-top)
-        moved=(im.transform(size,Image.Transform.AFFINE,inv,Image.Resampling.BICUBIC)
-               if patch_cache is None else patch_cache.transform(im,size,inv))
+        if patch_cache is not None:
+            moved=patch_cache.transform(im,size,inv)
+        elif self._affine_window:
+            from .affine import transform_window
+            moved=transform_window(im,size,inv,bounds)
+        else:
+            moved=im.transform(size,Image.Transform.AFFINE,inv,Image.Resampling.BICUBIC)
         if opacity<1:moved.putalpha(moved.getchannel("A").point(lambda x: round(x*opacity)))
         if patch_cache is not None:patch_cache.put_patch(key,moved,(left,top))
         return moved,(left,top)

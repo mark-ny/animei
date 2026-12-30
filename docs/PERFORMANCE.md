@@ -1164,3 +1164,86 @@ The direct raster-only measurements also suggested possible extra sampling
 work, so the bounded-memory mode is explicit and the legacy path remains the
 default. These measured values apply to this one workload, never total host
 RAM, and no speedup is asserted.
+
+## Optional zero-origin affine source window
+
+The renderer's rigid affine path already uses a tight **output** patch, but
+Pillow's RGBA bicubic transform first converts the **entire input sprite**
+to premultiplied RGBa. Native registered character art often occupies only a
+small part of a full-canvas source. With `ANIMEI_AFFINE_WINDOW=1`, the uncached
+rigid path may first crop away a fully transparent right/bottom suffix of that
+input, retaining the source origin at (0,0) and a four-pixel transparent apron.
+The crop applies only when the retained input area is at most half the original,
+so the additional crop copy is bounded. Each crop is transient: no source asset
+is modified, discarded, or retained as a second persistent backing.
+
+This is not a general alpha-bounds crop or a change to registration. Left and
+top source boundaries, all affine coefficients, output patch size, opacity,
+matte, blend and output compositing semantics are unchanged. The key assumption
+is an immutable RGBA source whose exact alpha bounding box was computed by
+the Scene loader. Pixels beyond that bound have alpha exactly zero, not
+merely very low opacity; after Pillow's premultiplication all four channels
+are zero even when the artwork contains hidden nonzero RGB. A four-pixel
+zero apron preserves bicubic neighbor sampling, clamping at a shortened
+source boundary and outside transparent fill. No floating-origin subtraction
+is introduced. Meshes, opaque/nearly-full input images, and the existing
+explicit raster cache path stay on their original implementation.
+
+Default/unset or `ANIMEI_AFFINE_WINDOW=0` preserves the legacy rendering path.
+Mode `1` is opt-in; invalid values are rejected during scene load. Use it with
+the default cache disabled (an explicit positive `--cache-mib` takes
+precedence and retains the legacy cache implementation):
+
+```sh
+ANIMEI_AFFINE_WINDOW=1 python -m anime_engine render-project project.json --out project.mp4
+ANIMEI_AFFINE_WINDOW=1 python -m anime_engine render scene.json --out shot.mp4
+```
+
+Reproduce a native project parity and timing comparison in fresh alternating
+processes, using the same source bytes and Pillow version:
+
+```sh
+ANIMEI_AFFINE_WINDOW=0 PYTHONPATH=. python examples/benchmark_affine_window.py project.json --frames 0 8 16 24 32 34 42 50 60 71
+ANIMEI_AFFINE_WINDOW=1 PYTHONPATH=. python examples/benchmark_affine_window.py project.json --frames 0 8 16 24 32 34 42 50 60 71
+# For bounded projects, repeat with --all to compare the entire raw sequence.
+```
+
+This utility hashes each original RGBA frame (not only encoded H.264) and reports
+wall time, CPU time and Python peak RSS, including source loads during the
+sampled timeline. Do not interpret an identical hash as creative approval.
+The mode was tested with Pillow 13.0.0; run the exact parity tests on a changed
+Pillow build before relying on the opt-in. Preflight still counts the original
+decoded assets, because they remain resident, and excludes transient raster
+buffers. No total memory or universal speed guarantee is implied.
+
+Measured on the original two-shot 1080×1920 explorer reaction (72 frames at
+12 fps), an eight-frame baseline profile spent 14.559 s in total, 10.940 s
+in Pillow affine transforms including 8.091 s in the underlying C transform.
+The input-window opportunity is only the repeated source conversion, not an
+alternative C interpolation algorithm or output tile shortcut. Across ten
+sampled frames, 55 of 115 rigid transforms could use a window: their combined
+premultiplication input (including the other unchanged transforms) decreased
+from 238,464,000 to 155,679,012 pixels (34.72% fewer). The original source
+canvases remained resident; no overall process RAM improvement was demonstrated.
+
+Six alternating fresh-process ten-frame runs matched the exact raw aggregate
+SHA-256 `77f2807a22d4ccb64c3d6dfdc88a8e383cf58f0b0673c00e25635cccba647386`.
+Baseline wall times were 17.979 / 14.452 / 16.693 s; opt-in wall times were
+12.245 / 13.632 / 19.807 s. The observed median was lower, but the third
+opt-in run was slower under shared concurrent work. CPU times were likewise
+mixed. Python RSS medians were 247.266 versus 247.223 MiB. These measurements
+are specific to this workload; the input pixel reduction is exact, but no
+repeatable end-to-end speedup or overall RAM reduction is claimed.
+
+The complete native reaction was additionally rendered in separate processes
+and all 72 uncompressed RGBA frame hashes matched individually and in aggregate:
+`8059fd12557c7bd0938f573ab0d495a579a1a66729f27d09936dfb43b795d9b6`.
+Full raw render wall times were 125.308 versus 124.416 s; process peak RSS
+247.563 versus 247.203 MiB. Actual opt-in project export independently verified
+all 72 frames at 1080×1920, 12 fps, 6 s (silent), and the MP4 bytes were identical
+to the preceding baseline native export:
+`c5e80bd6ad12221f65798437ed4c405cef5b43b351c944002652a9ee27f989b3`.
+Independent decoded RGB aggregate also matched:
+`4da26b0ff952ab4732cef9e40410f82f1dfe7217da1070a73f79aaae74dd21da`.
+These results demonstrate this workload's exact output parity and source
+conversion input reduction, not a creative acceptance or general speedup.

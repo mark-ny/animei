@@ -1249,3 +1249,23 @@ native 3/4 explorer down/up face banks and a two-shot hard cut on the
 lantern glow and upward reaction, with artist-declared grip/prop/head
 landmarks. The original bent sleeve is a single rigid drawing, so only
 shoulder/torso motion is authored; no invented elbow deformation.
+
+### Lit redraw sequence and eyeline insert
+
+`examples/explorer_light_reveal_demo.py` builds a native 1080×1920
+three-shot, seven-second original character sequence from the registered
+lit explorer fixture. The actual down/mid/up drawings include matching
+face-light layers, and a second linked bank atomically switches sleeve,
+hand and their matching highlights. Artist-authored light-envelope tracks
+increase brightness on hair/face, hand, sleeve and jacket as the lantern
+rises. A distinct doorway-only insert shows the engraved symbol revealing
+before returning to the closer up-pose reaction.
+
+The shot-local banks intentionally expose only art needed by the trimmed
+shots, so full-canvas assets stay within the decoded pixel budget. All
+shots evaluate the same global source frame clock. The doorway-only
+eyeline cut is not a match-on-action shot: verify the shared engraving
+landmark and reveal opacity at both cut boundaries, while separately
+checking registered hand/lantern geometry across the two actor shots.
+The light is hand-painted, registered and opacity-animated, not a
+physically simulated illumination or automatically drawn in-between pose.
