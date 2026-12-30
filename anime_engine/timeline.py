@@ -1,7 +1,8 @@
 """Frame-exact local shot timelines and non-destructive manifest editing.
 
-This module is deliberately a hard-cut assembly tool, not a compositor or
-audio mixer. Each shot refers to an ordinary, independently editable scene.
+This module assembles hard cuts and optional bounded two-shot dissolves,
+not arbitrary compositing or audio mixing. Each shot refers to an
+ordinary, independently editable scene.
 An optional local master recording remains anchored to project time zero.
 """
 from __future__ import annotations
@@ -10,6 +11,7 @@ import argparse
 import gc
 from bisect import bisect_right
 from dataclasses import dataclass
+from fractions import Fraction
 import json
 import os
 from pathlib import Path
@@ -18,7 +20,9 @@ import sys
 import tempfile
 import wave
 
-from .core import MAX_FILE, MAX_FRAMES, Scene, fail, integer, read_json, local_file
+from PIL import Image
+
+from .core import MAX_FILE, MAX_FRAMES, MAX_TOTAL_PIXELS, Scene, fail, integer, read_json, local_file
 
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_MASTER_AUDIO_BYTES = 64 * 1024 * 1024
@@ -27,7 +31,7 @@ MAX_PROJECT_SECONDS = 300
 # Bound the validation work while permitting several detailed source scenes.
 MAX_PROJECT_SOURCE_PIXELS = 256_000_000
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
-_SHOT_KEYS = {"id", "scene", "start", "end"}
+_SHOT_KEYS = {"id", "scene", "start", "end", "dissolve"}
 
 
 def _unique_object(items):
@@ -113,13 +117,17 @@ class Shot:
     end: int
     timeline_start: int
     timeline_end: int
+    dissolve: int = 0
 
     @property
     def frames(self):
         return self.end - self.start
 
     def manifest_row(self):
-        return {"id": self.id, "scene": self.scene, "start": self.start, "end": self.end}
+        row = {"id": self.id, "scene": self.scene, "start": self.start, "end": self.end}
+        if self.dissolve:
+            row["dissolve"] = self.dissolve
+        return row
 
     def summary(self):
         return {**self.manifest_row(), "timeline_start": self.timeline_start,
@@ -127,7 +135,7 @@ class Shot:
 
 
 class Project:
-    """Validated hard-cut timeline; at most one decoded Scene retained.
+    """Validated shot timeline; at most two decoded Scenes during a dissolve.
 
     Frame counts are authoritative, ranges are half-open. Multiple edits of
     one source scene reuse its validation metadata, not its decoded image
@@ -168,12 +176,13 @@ class Project:
         ids = set()
         metadata = {}
         stamps = {}
+        pixels = {}
         cursor = 0
         total_pixels = 0
         for row in raw:
             if (not isinstance(row, dict) or
                     not {"id", "scene"} <= set(row) <= _SHOT_KEYS):
-                fail("shot requires id and scene, optionally start/end")
+                fail("shot requires id and scene, optionally start/end/dissolve")
             ident = row["id"]
             if not isinstance(ident, str) or not _ID.fullmatch(ident) or ident in ids:
                 fail("shot id must be unique and match [A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -190,6 +199,7 @@ class Project:
                 if total_pixels > MAX_PROJECT_SOURCE_PIXELS:
                     fail("project source pixel validation budget exceeded")
                 metadata[scene_path] = scene.frames
+                pixels[scene_path] = scene.total_pixels
                 del scene
                 # Scene validation builds recursive closures. Collect the
                 # now-unreachable cycles before loading the next asset set.
@@ -197,10 +207,22 @@ class Project:
             source_frames = metadata[scene_path]
             start = integer(row.get("start", 0), f"shot {ident} start", 0, source_frames - 1)
             end = integer(row.get("end", source_frames), f"shot {ident} end", start + 1, source_frames)
-            stop = cursor + end - start
+            overlap = integer(row.get("dissolve", 0), f"shot {ident} dissolve",
+                              0, min(120, 2 * self.fps))
+            if overlap:
+                if not shots:
+                    fail("first shot cannot have a dissolve")
+                previous = shots[-1]
+                if previous.dissolve + overlap >= previous.frames or overlap >= end - start:
+                    fail("dissolve must leave at least one pure frame in each shot; no triple overlap")
+                if (previous.scene_path != scene_path and
+                        pixels[previous.scene_path] + pixels[scene_path] > MAX_TOTAL_PIXELS):
+                    fail("dissolve exceeds combined decoded asset pixel budget")
+            timeline_start = cursor - overlap
+            stop = timeline_start + end - start
             if stop > min(MAX_FRAMES, MAX_PROJECT_SECONDS * self.fps):
                 fail("project exceeds 300 seconds or 18000 frames")
-            shots.append(Shot(ident, scene_path, row["scene"], start, end, cursor, stop))
+            shots.append(Shot(ident, scene_path, row["scene"], start, end, timeline_start, stop, overlap))
             cursor = stop
         self.shots = tuple(shots)
         self._ends = tuple(shot.timeline_end for shot in shots)
@@ -210,6 +232,8 @@ class Project:
         self.duration = cursor / self.fps
         self._active_scene = None
         self._active_path = None
+        self._overlap_scene = None
+        self._overlap_path = None
 
     audio_input_format = "wav"
 
@@ -245,39 +269,91 @@ class Project:
         return {path: _stamp(path) for path in paths}
 
     def shot_at(self, index):
-        """Return the containing immutable Shot and its original source frame."""
+        """Return the first (outgoing during a dissolve) shot and source frame."""
         integer(index, "project frame", 0, self.frames - 1)
         shot = self.shots[bisect_right(self._ends, index)]
         return shot, shot.start + index - shot.timeline_start
 
-    def frame(self, index, *, patch_cache=None):
+    def frame_sources(self, index):
+        """Return (shot, source frame, exact Fraction weight) for every contributor."""
         shot, source_index = self.shot_at(index)
-        # Recheck the path identity at load time. The source itself may be
-        # edited intentionally between Project instances; never let a swapped
-        # symlink redirect an already validated project outside its directory.
+        following = bisect_right(self._ends, index) + 1
+        if following < len(self.shots):
+            incoming = self.shots[following]
+            if incoming.timeline_start <= index:
+                offset = index - incoming.timeline_start
+                alpha = Fraction(offset + 1, incoming.dissolve + 1)
+                return ((shot, source_index, 1 - alpha),
+                        (incoming, incoming.start + offset, alpha))
+        return ((shot, source_index, Fraction(1)),)
+
+    def _checked_path(self, shot):
         path = _local_scene(self.root, shot.scene)
         if path != shot.scene_path:
             fail("shot path changed after validation; reopen project")
         if _stamp(path) != self._source_stamps[path][path]:
             fail("shot scene changed after validation; reopen project")
-        if path != self._active_path:
-            for dependency, stamp in self._source_stamps[path].items():
-                if _stamp(dependency) != stamp:
-                    fail("shot asset changed after validation; reopen project")
-            # A PatchCache also owns a reference to the previous scene.
-            # Clear it first to avoid retaining two decoded asset sets.
-            if patch_cache is not None:
-                patch_cache.bind(None)
-            self._active_scene = None
-            self._active_path = None
+        return path
+
+    def _load_source(self, path):
+        for dependency, stamp in self._source_stamps[path].items():
+            if _stamp(dependency) != stamp:
+                fail("shot asset changed after validation; reopen project")
+        scene = self._load_checked(path)
+        if (scene.frames != self._source_frames[path] or
+                self._dependency_stamps(scene) != self._source_stamps[path]):
+            fail("source dependencies changed after validation; reopen project")
+        return scene
+
+    def _prepare_sources(self, paths, patch_cache):
+        active, overlap = paths[0], paths[1] if len(paths) == 2 else None
+        if (active, overlap) == (self._active_path, self._overlap_path):
+            return
+
+        # First discard any no-longer-needed scene, including the cache's
+        # ownership, then decode only missing sources. At the end of a
+        # dissolve the incoming scene becomes active without another decode.
+        wanted = set(paths)
+        existing = {path: scene for path, scene in
+                    ((self._active_path, self._active_scene),
+                     (self._overlap_path, self._overlap_scene))
+                    if path in wanted}
+        removed = any(path is not None and path not in wanted
+                      for path in (self._active_path, self._overlap_path))
+        if patch_cache is not None and not any(
+                patch_cache.scene is scene for scene in existing.values()):
+            patch_cache.bind(None)
+        self._active_scene = self._overlap_scene = None
+        self._active_path = self._overlap_path = None
+        if removed:
             gc.collect()
-            scene = self._load_checked(path)
-            if (scene.frames != self._source_frames[path] or
-                    self._dependency_stamps(scene) != self._source_stamps[path]):
-                fail("source dependencies changed after validation; reopen project")
-            self._active_scene = scene
-            self._active_path = path
-        return self._active_scene.frame(source_index, patch_cache=patch_cache)
+        for path in paths:
+            if path not in existing:
+                existing[path] = self._load_source(path)
+        self._active_path, self._overlap_path = active, overlap
+        self._active_scene = existing[active]
+        self._overlap_scene = existing[overlap] if overlap is not None else None
+
+    def frame(self, index, *, patch_cache=None):
+        sources = self.frame_sources(index)
+        self._prepare_sources([self._checked_path(row[0]) for row in sources], patch_cache)
+        first = self._active_scene.frame(sources[0][1], patch_cache=patch_cache)
+        if len(sources) == 1:
+            return first
+        # A single cache budget stays tied to the active (outgoing) scene.
+        # For two different scenes render the incoming raster uncached;
+        # same-source overlaps can reuse the same bounded cache.
+        second = self._overlap_scene.frame(
+            sources[1][1], patch_cache=patch_cache
+            if self._active_scene is self._overlap_scene else None)
+        return Image.blend(first, second, float(sources[1][2]))
+
+    def transition_report(self):
+        return [{"outgoing": self.shots[n-1].id, "incoming": shot.id,
+                 "timeline_start": shot.timeline_start,
+                 "timeline_end": shot.timeline_start + shot.dissolve,
+                 "frames": shot.dissolve}
+                for n, shot in enumerate(self.shots) if shot.dissolve]
 
     def manifest(self):
         data = {"version": 1,
@@ -288,16 +364,21 @@ class Project:
         return data
 
     def summary(self):
-        return {"valid": True, "size": list(self.size), "fps": self.fps,
+        result = {"valid": True, "size": list(self.size), "fps": self.fps,
                 "frames": self.frames, "duration": self.duration, "audio": bool(self.audio),
-                "cuts": [shot.timeline_start for shot in self.shots[1:]],
+                "cuts": [shot.timeline_start for shot in self.shots[1:] if not shot.dissolve],
                 "shots": [shot.summary() for shot in self.shots]}
+        if transitions := self.transition_report():
+            result["dissolves"] = transitions
+        return result
 
-    def write_edited(self, target, *, trim=None, order=None):
+    def write_edited(self, target, *, trim=None, order=None, dissolve=None):
         """Atomically save a new same-directory manifest. Never overwrite.
 
         trim is (shot_id, start, end) in *source* frames, not global frames.
-        order is a permutation of all existing shot IDs. This does not modify
+        order is a permutation of all existing shot IDs. dissolve is
+        (incoming shot_id, frames). Invalid reorders/trim lengths reject
+        rather than silently shortening/removing dissolves. This does not modify
         sources or this Project object; reopen the saved manifest to work on it.
         """
         data = self.manifest()
@@ -307,6 +388,11 @@ class Project:
             if ident not in by_id:
                 fail(f"unknown shot: {ident}")
             by_id[ident].update(start=start, end=end)
+        if dissolve is not None:
+            ident, frames = dissolve
+            if ident not in by_id:
+                fail(f"unknown shot: {ident}")
+            by_id[ident]["dissolve"] = integer(frames, "dissolve frames", 0, min(120, 2*self.fps))
         if order is not None:
             if len(order) != len(by_id) or set(order) != set(by_id):
                 fail("order must contain every existing shot id exactly once")
@@ -348,13 +434,19 @@ def preview(project, index, target):
         finally:
             temporary.unlink(missing_ok=True)
     shot, source_index = project.shot_at(index)
-    return {"output": str(target.resolve()), "frame": index, "shot_id": shot.id, "source_frame": source_index}
+    result = {"output": str(target.resolve()), "frame": index, "shot_id": shot.id, "source_frame": source_index}
+    sources = project.frame_sources(index)
+    if len(sources) == 2:
+        result["sources"] = [{"shot_id": source.id, "source_frame": frame,
+                              "weight": str(weight)}
+                             for source, frame, weight in sources]
+    return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("validate", "preview", "save", "trim", "reorder"):
+    for name in ("validate", "preview", "save", "trim", "reorder", "dissolve"):
         command = commands.add_parser(name)
         command.add_argument("project")
         if name != "validate":
@@ -367,6 +459,9 @@ def main(argv=None):
             command.add_argument("--end", type=int, required=True)
         elif name == "reorder":
             command.add_argument("--order", nargs="+", required=True)
+        elif name == "dissolve":
+            command.add_argument("--shot", required=True)
+            command.add_argument("--frames", type=int, required=True)
     args = parser.parse_args(argv)
     try:
         project = Project(args.project)
@@ -377,7 +472,8 @@ def main(argv=None):
         else:
             result = project.write_edited(args.out,
                 trim=(args.shot, args.start, args.end) if args.command == "trim" else None,
-                order=args.order if args.command == "reorder" else None)
+                order=args.order if args.command == "reorder" else None,
+                dissolve=(args.shot, args.frames) if args.command == "dissolve" else None)
         print(json.dumps(result, indent=2))
         return 0
     except (OSError, ValueError, KeyError, TypeError, IndexError, RuntimeError) as exc:

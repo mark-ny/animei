@@ -155,14 +155,24 @@ def _read_record(path):
                 not 1 <= len(manifest["shots"]) <= 100 or not isinstance(manifest.get("canvas"), dict) or
                 not isinstance(dependencies, dict) or not 1 <= len(dependencies) <= MAX_DEPENDENCIES):
             fail("invalid checkpoint manifest or dependencies")
+        fps = manifest["canvas"].get("fps")
+        if type(fps) is not int or not 1 <= fps <= 60:
+            fail("invalid checkpoint FPS")
         seen = set()
+        previous = None
         for shot in manifest["shots"]:
             if (not isinstance(shot, dict) or not isinstance(shot.get("id"), str) or
-                    shot["id"] in seen or not isinstance(shot.get("start"), int) or
-                    not isinstance(shot.get("end"), int) or shot["end"] <= shot["start"]):
+                    shot["id"] in seen or type(shot.get("start")) is not int or
+                    type(shot.get("end")) is not int or not 0 <= shot["start"] < shot["end"] or
+                    type(shot.get("dissolve", 0)) is not int or not 0 <= shot.get("dissolve", 0) <= min(120, 2 * fps)):
                 fail("invalid checkpoint shot")
+            overlap = shot.get("dissolve", 0)
+            if (previous is None and overlap or overlap >= shot["end"] - shot["start"] or
+                    previous is not None and previous.get("dissolve", 0) + overlap >= previous["end"] - previous["start"]):
+                fail("invalid checkpoint dissolve overlap")
             _relative(shot["scene"])
             seen.add(shot["id"])
+            previous = shot
         total = 0
         for name, item in dependencies.items():
             _relative(name)
@@ -213,8 +223,8 @@ def compare(before, after):
     ld, rd = left["dependencies"], right["dependencies"]
     fields = sorted((set(lm) | set(rm)) - {"shots"})
     return {"same_revision": left["sha256"] == right["sha256"],
-            "before_frames": sum(s["end"] - s["start"] for s in ls.values()),
-            "after_frames": sum(s["end"] - s["start"] for s in rs.values()),
+            "before_frames": sum(s["end"] - s["start"] - s.get("dissolve", 0) for s in ls.values()),
+            "after_frames": sum(s["end"] - s["start"] - s.get("dissolve", 0) for s in rs.values()),
             "before_order": list(ls), "after_order": list(rs),
             "added_shots": [i for i in rs if i not in ls],
             "removed_shots": [i for i in ls if i not in rs],

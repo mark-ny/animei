@@ -378,3 +378,68 @@ release. The stylized fixture demonstrates actual contact and joint timing,
 not finished artwork, photorealism, an automatic five-finger rig, or object
 physics. For production, independently review silhouette, contours, surface
 interpenetration, nail orientation and occlusion.
+
+## Author an alternating stance/swing phrase
+
+For repeated steps, use a bilateral `gait` recipe instead of hand-keying
+every world-space target sample. The author supplies both starting ankle
+points, then each swing's takeoff/touchdown frames, landing coordinates and
+lift height. The compiler generates two ordinary full-shot contact paths
+and checks actual limb reach using the existing IK bake:
+
+```json
+{
+  "version": 1,
+  "gait": {
+    "feet": {
+      "left": {"target":"pin_l","point":[130,775]},
+      "right": {"target":"pin_r","point":[250,775]}
+    },
+    "steps": [
+      {"foot":"right","start":0.25,"end":1,"point":[310,775],"lift":32},
+      {"foot":"left","start":1.25,"end":2,"point":[190,775],"lift":26}
+    ]
+  }
+}
+```
+
+- Each foot target must identify a separate valid two-bone IK chain. Points
+  and lift are pixels in scene space. The listed initial points remain
+  fixed until takeoff. After touchdown, that exact landing point remains
+  fixed until the next swing (or the shot ends).
+- Steps are in chronological order, on frame-aligned seconds, span at
+  least two frame intervals and never overlap. This guarantees at least one
+  foot is planted at every sampled instant. Leave a gap for double support;
+  adjacent swings may share a touchdown/takeoff instant.
+- Swing translation uses smoothstep; height uses a quartic arch with zero
+  endpoint slope, zero lift at takeoff/touchdown, and the exact specified
+  lift at midpoint. For unequal landing heights, the arch is measured
+  from the interpolated endpoint height. This is not terrain detection.
+- The normal contact solver then validates both stance and swing reach at
+  every frame, preserving bone lengths and rejecting infeasible body
+  movement. A gait cannot coexist with a separate contact interval on either
+  of its own foot targets. Other independent contacts still work.
+- The authored root/pelvis, torso, arms, head, camera, face and audio remain
+  governed by ordinary tracks and poses. Plan weight transfer and
+  counter-swing explicitly. The gait compiler bakes x/y only; keep boot
+  artwork's rotation/pivot appropriate to the scene so the whole sole does
+  not rotate on a planted ankle. There is no automatic balance, physics,
+  foot-roll, self-collision, locomotion learning, or artist-grade anatomy.
+- At most 128 swings and 2,048 sampled rows per foot (including the end
+  instant) are allowed. Split long shots and recompile whenever timing,
+  body movement, or frame rate changes. The input scenes remain unchanged.
+
+Original 4.5-second front-facing lateral side-step diagnostic:
+
+```sh
+python examples/gait_phrase_demo.py renders/gait-phrase
+python -m anime_engine.acting renders/gait-phrase/base.json renders/gait-phrase/acting.json --out renders/gait-phrase/scene.json
+python -m anime_engine validate renders/gait-phrase/scene.json
+python -m anime_engine rigcheck renders/gait-phrase/scene.json
+python -m anime_engine render renders/gait-phrase/scene.json --out renders/gait-phrase/proof.mp4
+```
+
+The reusable original robot rig performs four alternating lateral steps,
+with authored pelvis shifts, small rises, arm counter-swing and a quiet
+settle. This is an engineering calibration, not a finished anime performance
+or an automatic walking generator.

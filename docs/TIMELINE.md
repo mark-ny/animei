@@ -1,8 +1,8 @@
 # Local multi-shot projects
 
 A project connects independently editable scenes into an original shot order.
-This implementation supports **hard cuts and an optional single master
-recording**. It is not a full NLE, automatic layout tool or voice mixer. Draw and animate each shot normally with
+This implementation supports **hard cuts, bounded two-shot dissolves and an
+optional single master recording**. It is not a full NLE, automatic layout tool or voice mixer. Draw and animate each shot normally with
 Animei, then trim and assemble those scenes without rewriting their artwork,
 rigs, keyframes or camera. A single frame-accurate integer clock drives cuts.
 
@@ -84,9 +84,66 @@ p.frame(24).save("cut-preview.png")
 `Project` supplies the same frame, width, height, fps, duration and audio
 interface as the scene renderer, plus deterministic timeline boundaries and
 shot records. It does not retain a decoded copy of every shot. It validates
-one source scene at a time and keeps only one active decoded scene; compatible
-render caches are invalidated at switches. The `render-project` integration
+one source scene at a time and keeps one active decoded scene outside a
+dissolve; at most two source scenes are retained during an overlap. Compatible
+render caches are invalidated when the cached scene leaves the active edit. The `render-project` integration
 can stream frames without first building a directory of temporary PNGs.
+
+## Optional dissolve between shots
+
+Set an incoming shot's optional integer `"dissolve": 6` in the manifest to
+overlap its first six source frames with the preceding shot's last six:
+
+```json
+{"id": "lantern-detail", "scene": "detail/scene.json", "start": 4, "end": 28, "dissolve": 6}
+```
+
+In the original 24 FPS example, this moves the second shot's timeline start
+from 24 to 18. The blend occupies the half-open timeline range [18,24).
+Project frame 18 mixes wide source frame 24 with detail source frame 4;
+frame 23 mixes wide frame 29 with detail frame 9. The next frame is full
+detail frame 10. The final hard cut now occurs at project frame 42, and
+the whole sequence is 54 frames / 2.25 seconds. No frames are inserted or
+resampled.
+
+For an overlap of N frames, the incoming weight at overlap index k is
+(k+1)/(N+1), while the outgoing weight is its complement. Both source
+clocks advance every frame. The engine blends rendered RGBA values with
+straight linear weights in the stored color space. It is not optical flow,
+a linear-light color grade, a mask effect or a camera interpolation.
+
+An absent or zero dissolve remains the original pixel-identical hard cut.
+First shot dissolve must be zero. Overlap is capped at two seconds and
+120 frames, and the incoming and outgoing overlaps combined must leave at
+least one pure frame in each shot (no triple overlap). A pair of different
+scenes must stay within the existing 64-million decoded source pixel budget
+combined, not 64 million each. A same-source overlap reuses one decoded scene.
+Only the outgoing scene uses the optional patch cache during a different-source
+dissolve; the incoming scene rolls forward as active when the overlap ends.
+
+Create or remove a transition without changing source scenes:
+
+```sh
+python -m anime_engine.timeline dissolve renders/trail-signal/project.json --shot lantern-detail --frames 6 --out renders/trail-signal/dissolved.json
+python -m anime_engine.timeline preview renders/trail-signal/dissolved.json --frame 20 --out renders/trail-signal/blend.png
+python -m anime_engine.timeline validate renders/trail-signal/dissolved.json
+```
+
+Use `--frames 0` to remove it in a new version. Trim/reorder operations keep
+the transition attached to its incoming shot, and validate the resulting
+new neighbors/durations. They reject a now-invalid overlap instead of
+silently changing it. Checkpoints retain the transition field as part of the
+shot revision. The summary's `cuts` lists hard cuts only; `dissolves` lists
+the overlap ranges. `shot_at(index)` still returns the first/outgoing source
+during a blend; `frame_sources(index)` returns all (shot, source frame,
+exact Fraction weight) tuples. An overlap preview reports both source
+frames and weights.
+
+Project master audio remains anchored to timeline time zero, not to either
+shot. Adding an overlap shortens the authored presentation and therefore
+the audio pad/trim duration; it never stretches or crossfades the recording
+itself. When editing a dialogue-driven project, adjust the recording or shot
+timing explicitly if necessary to keep cues aligned.
 
 ## Optional project master audio
 
@@ -123,7 +180,7 @@ renderer uses one H.264 video stream and one 48 kHz AAC audio stream; the
 verifier checks both streams' zero-start and duration, fully decodes all
 video frames and confirms contiguous decoded audio timestamps/sample counts.
 The MP4's presentation clock controls the end of playback (AAC may decode
-up to 1023 trailing pad samples). No per-shot clip transitions or mixing.
+up to 1023 trailing pad samples). No per-shot audio mixing or crossfading.
 
 ## Deliberate bounds and limitations
 
@@ -142,7 +199,7 @@ up to 1023 trailing pad samples). No per-shot clip transitions or mixing.
   loading shots. These are change guards, not cryptographic file snapshots;
   do not edit project assets concurrently with rendering. A loaded source uses
   its already decoded artwork. No hidden frame resampling, speed remapping,
-  optical interpolation, crossfade, nesting or mixed FPS.
+  optical interpolation, arbitrary compositing, nesting or mixed FPS.
 - A source scene with audio is rejected rather than silently dropping or
   misaligning its narration. Use a pre-recorded local project master as above,
   or the separate scene workflow for verified recorded speech.

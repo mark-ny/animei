@@ -80,7 +80,7 @@ def compile_acting(scene, recipe):
     Optional contact pins are baked into existing IK target tracks.
     Drawn eyelid states are compiled to frame-aligned held cels.
     """
-    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts", "blinks"}, "acting recipe")
+    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts", "blinks", "gait"}, "acting recipe")
     if recipe.get("version") != 1:
         fail("acting recipe version must be 1")
     scene = copy.deepcopy(scene)
@@ -202,7 +202,9 @@ def compile_acting(scene, recipe):
         Track(layer.get("transform"), final, duration)
         layer["keyframes"] = final
     from .contacts import bake_contacts
-    bake_contacts(scene, recipe.get("contacts", []))
+    from .gait import gait_contacts
+    explicit = _array(recipe.get("contacts", []), "contacts", 128)
+    bake_contacts(scene, [*explicit, *gait_contacts(recipe.get("gait"), fps, frames)])
     _bake_blinks(layers, recipe.get("blinks", []), frames, fps)
     return scene
 

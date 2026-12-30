@@ -170,3 +170,23 @@ class ProjectHistoryTests(unittest.TestCase):
         wav(1)
         with self.assertRaisesRegex(ValueError, "recording.wav"):
             restore(self.before, self.root / "bad.json")
+
+    def test_dissolve_checkpoint_compare_restore_counts_overlap(self):
+        from anime_engine.timeline import Shot
+        if not hasattr(Shot, "dissolve"):
+            self.skipTest("dissolve timeline not present in this base")
+        snapshot(self.project, self.before)
+        doc = json.loads(self.project.read_text())
+        doc["shots"][1]["dissolve"] = 2
+        self.write(self.project, doc)
+        after = self.root / "dissolve.checkpoint.json"
+        snapshot(self.project, after)
+        result = compare(self.before, after)
+        self.assertEqual((result["before_frames"], result["after_frames"]), (13, 11))
+        self.assertEqual(result["changed_shots"][0]["after"]["dissolve"], 2)
+        restored = self.root / "restore.json"
+        restore(after, restored)
+        original, recovered = Project(self.project), Project(restored)
+        self.assertEqual(original.manifest(), recovered.manifest())
+        self.assertEqual([original.frame(i).tobytes() for i in range(original.frames)],
+                         [recovered.frame(i).tobytes() for i in range(recovered.frames)])

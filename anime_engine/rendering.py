@@ -426,7 +426,8 @@ def _project_shot_report(project):
     """Report canonical source/destination half-open frame ranges."""
     return [
         dict(id=shot.id, source_start=shot.start, source_end=shot.end,
-             timeline_start=shot.timeline_start, timeline_end=shot.timeline_end)
+             timeline_start=shot.timeline_start, timeline_end=shot.timeline_end,
+             **({"dissolve": shot.dissolve} if shot.dissolve else {}))
         for shot in project.shots
     ]
 
@@ -443,6 +444,8 @@ def render_project(manifest, path, cache_mib=0):
     project = Project(manifest)
     result = render(project, path, cache_mib)
     result["shots"] = _project_shot_report(project)
+    if transitions := project.transition_report():
+        result["dissolves"] = transitions
     return result
 
 
@@ -459,10 +462,13 @@ def verify_project_mp4(manifest, path):
     if local.suffix.lower() != ".mp4" or not local.is_file():
         fail("verify-project requires an existing local MP4 file")
     decoded, decoded_audio = _verify_mp4(local, project)
-    return dict(valid=True, frames=project.frames, decoded_frames=decoded,
+    result = dict(valid=True, frames=project.frames, decoded_frames=decoded,
                 fps=project.fps, size=list(project.size),
                 duration=project.duration, audio=bool(project.audio),
                 audio_sample_rate=AUDIO_RATE if project.audio else None,
                 audio_timeline_samples=audio_samples(project) if project.audio else None,
                 decoded_audio_samples=decoded_audio,
                 shots=_project_shot_report(project))
+    if transitions := project.transition_report():
+        result["dissolves"] = transitions
+    return result

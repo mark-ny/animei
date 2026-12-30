@@ -58,3 +58,43 @@ relative paths still work. Checkpoints are not renderable project manifests.
   still apply. Hashes may reveal equality of files, and records include local
   relative asset names; keep checkpoints private when the project's paths or
   source content are private.
+
+## Portable project bundles: back up the actual referenced assets
+
+A checkpoint is intentionally small and cannot recover missing source bytes.
+For an independent, movable backup use a **project bundle**. It stores the
+exact selected project manifest, the ordinary validated scene JSON files, and
+all referenced local art, mouth cues and optional project master WAV. Multiple
+shots referencing the same source include it only once. Unreferenced folders,
+credentials, caches, drafts, unrelated documents and renders are not scanned or
+copied. You can move the resulting ZIP to a different directory or computer.
+
+```sh
+python -m anime_engine.project_bundle pack renders/trail-signal/project.json --out renders/trail-signal-backup.zip
+python -m anime_engine.project_bundle restore renders/trail-signal-backup.zip --out renders/trail-signal-recovered
+python -m anime_engine.timeline preview renders/trail-signal-recovered/project.json --frame 24 --out renders/recovered-frame.png
+python -m anime_engine render-project renders/trail-signal-recovered/project.json --out renders/recovered.mp4
+```
+
+The ZIP is a data-only format (`animei-project-bundle-1`), not an executable or
+an arbitrary archive import. Pack and restore both validate the independent
+project; compare returned `sha256` revision IDs to confirm the same bundle.
+Restore checks every indexed byte count and SHA-256, rejects extra/duplicate
+members, traversal, symlink entries, unknown compression, ZIP64 and oversized
+archives, and rechecks the precise validated dependency set. It never calls a
+generic ZIP extractor. The fresh project directory is staged privately and
+published atomically **only if the destination does not exist** (Linux atomic
+no-replace directory rename; other systems fail closed). The original files
+are not modified. A local project containing symlink aliases which cannot be
+faithfully reconstructed as ordinary local files is rejected during pack.
+
+Limits: 4,096 dependencies, each at most 64 MiB under the normal validation
+limits; 256 MiB total dependency content, plus up to 1 MiB manifest and 2 MiB
+index. ZIP entries are uncompressed to avoid decompression expansion and keep
+CPU demands low. The central directory is capped at 8 MiB and names at 1,024
+UTF-8 bytes. Disk space is needed for the staging copy during validation.
+The backup is plaintext, not encrypted; only pack authorized source material
+and store/transfer the ZIP securely. Content hashes detect changes, not author
+identity. Optional incoming-shot dissolve overlaps remain part of the selected
+manifest and checkpoint comparisons report effective timeline frames (source
+lengths minus overlap), not the sum of untrimmed shot spans.

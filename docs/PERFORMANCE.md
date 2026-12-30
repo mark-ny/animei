@@ -306,8 +306,8 @@ export report records these ranges explicitly; scene transforms and cels are
 evaluated at original source frame time, not shifted to the beginning of a
 trim. All included scenes must be silent. A scene with an audio
 asset is rejected rather than silently discarding it. This version supports
-hard cuts and a single optional local master recording, not crossfades,
-multi-track audio, per-shot rate changes, or resumable rendering.
+hard cuts, bounded two-shot dissolves and a single optional master recording,
+not multi-track audio, per-shot rate changes, or resumable rendering.
 
 Original neutral two-shot diagnostic:
 
@@ -377,3 +377,59 @@ H.264. These are modest diagnostic measurements, not proof of artistic
 quality or a speedup. The 29 FPS regression checks fractional-sample
 rounding, nonzero trim offsets, long-master truncation, short-master padding,
 and rejection of missing/late audio even with intact video.
+
+## Bounded two-shot dissolves with master audio
+
+A positive incoming-shot `dissolve` consumes that many project frames by
+overlapping the preceding shot's final source frames with the incoming
+shot's first source frames. Both authored scene clocks advance independently.
+The integer presentation count is the total trimmed shot lengths minus
+overlap frames; a dissolve never inserts repeated holds or resamples source
+time. The optional master recording still starts at project time zero and
+is padded/trimmed to the shortened length.
+
+The loader checks every adjacent overlap against a combined 64-million
+decoded asset pixel bound (the existing single-scene pixel budget); it
+retains two different scenes only during the dissolve, one outside. The
+renderer releases the outgoing scene and rotates the incoming scene into
+the active slot at the end without decoding it again. Repeated-source blends
+share a single source raster set. The one existing patch-cache budget is
+not doubled; a different incoming scene renders uncached, while the outgoing
+uses the same cache as adjacent hard frames. Two output-size RGBA source
+rasters and the blended output coexist briefly; additional transform/codec
+memory is outside the cache budget. This is a bounded offline effect, not
+a promise of real-time or low-RAM 4K playback.
+
+Original reproducible diagnostic:
+
+```sh
+python examples/project_dissolve_demo.py renders/dissolve-proof
+python -m anime_engine render-project renders/dissolve-proof/project.json --out renders/dissolve-proof/proof.mp4 --cache-mib 1
+python -m anime_engine verify-project renders/dissolve-proof/project.json renders/dissolve-proof/proof.mp4
+```
+
+Observed shared-machine CLI proof: 360×640 at 12 FPS, 12+12 source frames
+minus 4 overlap frames = 20 fully decoded video frames (1.6667 s). The
+overlap is timeline [8,12), with incoming weights 1/5, 2/5, 3/5, 4/5.
+Independent source-scene renders, blended at explicitly derived source
+indices/weights and compared against all decoded H.264 RGB output frames,
+had mean channel absolute error 1.352/255, worst per-frame mean 1.437/255.
+Overlap per-frame errors were 1.342, 1.372, 1.391, 1.416/255; preceding
+and following pure-frame errors 1.306 and 1.364/255. The 44.1 kHz original
+noise calibration master retained 0.250–0.300, 0.630–0.720, 0.960–1.050 and
+1.180–1.230 s pulses in 5 ms decoded RMS bins. Overlap-entry pre/post
+energy was 8,796 / 8,858 RMS, exit 8,844 / 8,811; decoded tail after 1.4 s
+exactly silent. Independent verification returned exactly 80,000 audio
+presentation samples, 80,896 decoded AAC samples (896 allowed trailing pad).
+Observed elapsed encode+verify 2.46 s, encode 1.689 s, Python RSS peak
+28.207 MiB and one 1 MiB cache with 921,600-byte cache peak (not FFmpeg
+memory, not a benchmark speedup).
+
+Regression coverage checks exact fractional weights/two source clocks across
+two transitions with nonzero source trims, pure frames byte-identical to
+direct source renders, optional cache pixel parity, out-of-order seeks,
+weak-reference release of unused scene buffers, same-source deduplication,
+checkpoint round-trip, invalid/overlapping lengths and combined source
+budget rejection, and a real MP4 decoded at every frame with master pulses
+crossing both overlap boundaries. No external model, paid service, or
+copyrighted music is involved.

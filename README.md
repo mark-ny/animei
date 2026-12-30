@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.8.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.9.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.9: grounded gait, portable project bundles and cross-shot dissolves
+
+- Compile artist-authored bilateral touchdown and swing phrases into smooth contact-locked steps with preserved body and arm animation. Original 108-frame lateral walk diagnostic verifies planted feet remain fixed; not an automatic physics or terrain system. See `docs/ACTING.md`, `examples/gait_phrase_demo.py`.
+- Package the exact validated project manifest and referenced local artwork, cues and master audio into bounded, digest-checked ZIP bundles. Recover to a new directory without replacing originals (atomic restore supported on Linux). See `docs/PROJECT_HISTORY.md` and `python -m anime_engine.project_bundle --help`.
+- Add opt-in frame-aligned two-shot dissolves with overlap-aware project length, bounded decoding and continuous master audio; existing hard cuts unchanged. See `docs/TIMELINE.md`, `examples/project_dissolve_demo.py`.
 
 ## Version 0.8: project narration, moving grips and recovery checkpoints
 
@@ -16,7 +22,7 @@ Animei is an independent, compact implementation of the core workflow found in p
 
 - Bake authored Rhubarb-compatible mouth cues to editable frame-exact cels, with overlap-based quantization, bounded short-closure preservation and diagnostics for unrepresented cue intervals. Preserves independent blinks, poses and authorized local narration. See `docs/ACTING.md` and `examples/lip_bake_demo.py`. This does not provide speech recognition.
 - Author a local multi-shot project manifest with matching dimensions/fps, half-open source ranges, explicit trim/reorder/save operations and one active decoded source scene. See `docs/TIMELINE.md` and `examples/timeline_demo.py`.
-- `render-project` streams all silent project shots through one encoder; `verify-project` validates local MP4 timing and full decode. See `docs/PERFORMANCE.md` and `examples/project_export_demo.py`. Audio-bearing source scenes are rejected rather than silently dropped. Version 0.8 adds one project-level master audio track; independently mixed shot audio and compositing transitions remain future work.
+- `render-project` streams all silent project shots through one encoder; `verify-project` validates local MP4 timing and full decode. See `docs/PERFORMANCE.md` and `examples/project_export_demo.py`. Audio-bearing source scenes are rejected rather than silently dropped. Version 0.8 adds one project-level master audio track; v0.9 adds opt-in dissolves. Independent shot audio mixing remains future work.
 
 ## Version 0.6: expressive face authoring and frame-aligned audio
 
