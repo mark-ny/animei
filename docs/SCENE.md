@@ -96,6 +96,80 @@ python -m anime_engine render renders/runtime-matte/scene.json --out renders/run
 
 `unmasked.json` intentionally omits the alpha matte for a baseline comparison.
 
+## Artist lighting and shadow blend modes
+
+A drawable scene layer may optionally declare `"blend_mode"`:
+`normal` (default), `multiply`, `screen` or `add` (saturating additive
+color). Each acts on the already composed lower layers at that layer's
+ordinary z/list-order position. It does not modify the source sprite,
+change layer order, or alter a transform/rig.
+
+```json
+[
+  {"id":"body","asset":"body.png"},
+  {"id":"shadow","asset":"soft-shadow.png","alpha_matte":"body",
+   "blend_mode":"multiply","transform":{"x":0,"y":0,"opacity":0.7}},
+  {"id":"light","asset":"light-sweep.png","alpha_matte":"body",
+   "blend_mode":"screen","keyframes":[{"t":0,"x":-100},{"t":1,"x":300}]},
+  {"id":"glint","asset":"glint.png","alpha_matte":"body","blend_mode":"add",
+   "transform":{"x":200,"y":100,"opacity":0.5}}
+]
+```
+
+Multiply darkens by multiplying the source and backdrop color channels;
+screen brightens by multiplying their complements and inverting the
+result; add sums channels with saturation at 255. A source's actual
+opacity and matte alpha control coverage. These are artist-style blend
+functions in stored RGB channel space, **not** linear-light HDR or a
+physically based lighting system. The layer blend mode never changes
+its source or matte colors/alpha data.
+
+For nonnormal modes, with unassociated colors Cb/Cs and normalized alpha
+ab/as, the blended source-over result is defined by:
+
+- ao = as + ab(1-as)
+- co = (1-as)abCb + (1-ab)asCs + as ab B(Cb,Cs)
+- output straight color = co/ao (when ao is nonzero)
+
+Here B is the selected channel blend function. Integer arithmetic retains
+the exact weighted premultiplied numerator until one half-up 8-bit
+quantization for output alpha/color. This handles semitransparent
+backdrops correctly, not just opaque canvases: where the backdrop alpha
+is zero, a visible source is preserved unchanged; source alpha zero
+leaves the backdrop untouched. Legacy `normal` still uses the original
+Pillow source-over operation byte-for-byte. Choosing nonnormal blending
+is explicit; it can differ from normal even on translucent layers.
+
+Mattes apply **before** source-over blending, so the effect can be clipped
+to an independently moving silhouette. A visible layer used as a
+matte source contributes its own transformed alpha to the matte, not
+the composite of layers beneath it; blend mode does not affect mask
+evaluation. A matte-only layer may not have a nonnormal blend mode
+because it is not composited. A pivot-only layer also cannot use a
+nonnormal mode. Unknown modes, more than sixteen nonnormal layers and
+more than 64 million cumulative nonnormal patch pixels per frame are
+rejected. The compositor operates in bounded row blocks and keeps
+the same independently authored RGBA source/cache patches immutable.
+
+Normal/canvas-transparent rendering, scene/project MP4 and review ranges,
+PNG sequence interchange and portable project bundles retain the scene
+field. PNG output remains straight RGBA; ordinary MP4 has no alpha.
+Selective layer previews compose only the selected visible source layers;
+a blend layer on an empty transparent backdrop therefore appears in its
+original color. This is not group isolation, a separate lighting pass or
+a Photoshop document import.
+
+Original neutral HD lighting diagnostic (three independent modes, live
+alpha matte and moving camera):
+
+```sh
+python examples/layer_lighting_demo.py renders/lighting
+python -m anime_engine render renders/lighting/scene.json --out renders/lighting/proof.mp4 --cache-mib 16
+```
+
+`normal.json` keeps the same artwork, motion and matte but uses only normal
+alpha compositing so an artist can compare the actual blend-mode effect.
+
 ## Ink documents
 
 ```json

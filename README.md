@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.15.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.16.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.16: cinematic staging, camera framing and artist lighting
+
+- Assemble independently editable background, prop, character and foreground depth groups and camera staging into a normal scene. The original twilight observatory example retains the explorer's registered rig. See `docs/STAGING.md`.
+- Preserve specified screen composition when panning, zooming or rolling the camera using artist-authored scene-point framing knots and optional canvas-coverage checks. An original discovery scene demonstrates prop-directed acting and contact. See `docs/ACTING.md`.
+- Opt into multiply, screen and additive blend modes with alpha-correct source-over compositing, including live mattes. Default normal rendering retains exact prior behavior. See `docs/SCENE.md` and `docs/PERFORMANCE.md`.
 
 ## Version 0.15: deformable sleeve rigging, dialogue motion and live mattes
 

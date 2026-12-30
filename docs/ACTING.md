@@ -864,3 +864,68 @@ FFmpeg flite; it produces an original synthetic-voice calibration, not
 human actor-quality narration or verified phonetic accuracy. Check the
 gesture silhouette, sleeve mesh, jaw/eye drawings and contact point
 throughout the decoded shot.
+
+## Compose a motivated camera move around a scene-space point
+
+An artist can direct a cinematic push/pan using a series of explicit
+focus points and desired on-screen placements. The compiler solves the
+ordinary v1 camera's x/y translation at each frame, keeping the chosen
+composition exact as scale or roll changes. This avoids the familiar
+drifting focus of separately interpolated position and zoom.
+
+```json
+{
+  "version": 1,
+  "camera_framing": {
+    "keep_canvas_covered": true,
+    "knots": [
+      {"frame":0,"focus":[320,300],"screen":[310,353],"scale":1.22},
+      {"frame":54,"focus":[500,380],"screen":[540,452],"scale":1.29},
+      {"frame":120,"focus":[420,320],"screen":[440,391],"scale":1.30}
+    ]
+  }
+}
+```
+
+- Focus and screen coordinates are respectively scene-space and
+  viewport pixels, with origin at top-left. Each knot may also specify
+  a roll `rotation` in degrees, and the arriving knot may select
+  `ease` (default smooth; hold is rejected to avoid a discontinuous jump).
+  All four values are interpolated together, then camera translation is
+  solved for the focus at every sampled frame.
+- The default `keep_canvas_covered` checks all four viewport corners
+  against the inverse transformed source canvas, rejecting moves that
+  expose source edges at any rendered frame. This is only a geometric
+  coverage guarantee: transparent/moving artwork may still reveal the
+  background. Explicitly set false if your stage deliberately includes
+  oversized artwork or an intentional border. It is not a subframe check.
+- Knots must start at zero and end at the shot end instant, increase
+  strictly, and number at most 256. Scale is within [.25,4], roll within
+  ±45°, and at most 9,999 frame intervals are supported. The existing
+  camera renderer consumes normal sampled keys; no new runtime or
+  external application is required.
+- This authors a new camera trajectory only, refusing replacement of an
+  existing authored camera. A manually authored focus path may target
+  a visible prop or landmark; this does not track a moving subject
+  automatically. All original body and lip cues, geometry and other
+  layer transforms remain independent. For subtle depth, separately
+  author shifts on independent far/mid layer controls; do not translate
+  an interactive prop away from its hand contact.
+
+The original explorer observatory example combines anticipation, a
+deliberately registered fingertip contact with the brass compass,
+reactive glow, a held touch, blink and release, and a gently motivated
+medium-shot camera push:
+
+```sh
+PYTHONPATH=. python examples/explorer_discovery_demo.py project/explorer-scene.json renders/discovery
+python -m anime_engine rigcheck renders/discovery/discovery-scene.json
+python -m anime_engine render renders/discovery/discovery-scene.json \
+  --out renders/discovery/discovery.mp4
+```
+
+The example requires the paired original observatory artwork/rig, copies
+only its registered local assets, and creates a new shot composition
+without changing the source. Its touch is an explicitly computed and
+held FK fingertip pose; it is not collision detection, automatic
+lighting, a physical lens model or automatic cinematography.

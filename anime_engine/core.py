@@ -169,6 +169,12 @@ class Scene:
             if "mesh" in entry:
                 if "asset" not in layer:fail("mesh needs a single asset")
                 layer["mesh_spec"]=entry["mesh"]
+            if "blend_mode" in entry:
+                from .compositing import BLEND_MODES
+                mode=entry["blend_mode"]
+                if not isinstance(mode,str) or mode not in BLEND_MODES:
+                    fail("blend_mode must be normal, multiply, screen or add")
+                if mode!="normal":layer["blend_mode"]=mode
             if "alpha_matte" in entry:
                 matte=entry["alpha_matte"]
                 if not isinstance(matte,str) or not matte:fail("alpha_matte requires a layer id")
@@ -183,9 +189,14 @@ class Scene:
                 if key in seen or key not in self.ids: fail("parent cycle or missing parent")
                 seen.add(key);key=self.ids[key]["parent"]
         from .matte import MAX_MATTE_SOURCES
+        from .compositing import MAX_BLEND_LAYERS
         self._matte_sources=set()
+        if sum("blend_mode" in layer for layer in self.layers)>MAX_BLEND_LAYERS:
+            fail("nonnormal blend layer count exceeds 16")
         for layer in self.layers:
             drawable=any(k in layer for k in ("asset","mouths","cels"))
+            if "blend_mode" in layer and (not drawable or layer.get("matte_only")):
+                fail("nonnormal blend_mode requires a visible drawable layer")
             if layer.get("matte_only") and (not drawable or "alpha_matte" in layer):
                 fail("matte_only requires drawable artwork and cannot use another alpha matte")
             if "alpha_matte" in layer:
@@ -290,8 +301,10 @@ class Scene:
         output=Image.new("RGBA",self.size,(0,0,0,0) if transparent else self.background)
         world,opacities=self.world_matrices(t)
         from .matte import clip_patch, MAX_MATTE_PIXELS
+        from .compositing import blend_patch, MAX_BLEND_PIXELS
         matte_patches={}
         matte_pixels=0
+        blend_pixels=0
         def patch_for(layer):
             nonlocal matte_pixels
             ident=layer["id"]
@@ -310,5 +323,13 @@ class Scene:
             patch=patch_for(layer)
             if patch is not None and "alpha_matte" in layer:
                 patch=clip_patch(patch,patch_for(self.ids[layer["alpha_matte"]]))
-            if patch is not None:output.alpha_composite(patch[0],dest=patch[1])
+            if patch is not None:
+                mode=layer.get("blend_mode","normal")
+                if mode=="normal":
+                    output.alpha_composite(patch[0],dest=patch[1])
+                else:
+                    blend_pixels+=patch[0].width*patch[0].height
+                    if blend_pixels>MAX_BLEND_PIXELS:
+                        fail(f"frame {index}: nonnormal blend pixel budget exceeded")
+                    blend_patch(output,patch,mode)
         return output

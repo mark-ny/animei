@@ -793,3 +793,66 @@ Regression checks alpha multiplication, immutable cache patches, independent
 matte/target transforms and held cels, source visibility and reused masks,
 zero-opacity and invalid/budget rejection, skinned/morph mesh mask,
 selective target renders, bundle restoration and full decoded MP4.
+
+## Opt-in source-over layer blend modes
+
+Artist layers may opt into `multiply`, `screen` or saturating
+`add` color, while default/explicit `normal` preserves the existing
+Pillow source-over compositing. Nonnormal blend math uses integer
+premultiplied source/backdrop contributions and one final half-up
+quantization; it correctly accounts for semitransparent backdrop coverage,
+not just an opaque-canvas RGB formula. It works after existing alpha mattes
+and source opacity. The optional patch cache still stores independent
+unblended source rasters; no backdrop-dependent result is cached or baked.
+This is a new artist capability, not a raster acceleration.
+
+At most 16 nonnormal layers per scene and 64 million cumulative nonnormal
+patch pixels per frame are permitted. The compositor writes 64-row chunks,
+bounding source/backdrop/output scratch independently of frame count,
+and changes only the destination canvas. Existing source/patch/matte
+memory limits still apply. These are stored-channel artistic blend
+functions, not linear-light or HDR rendering, and no new dependencies
+or external services are required.
+
+A before/after sample of the prior representative native-HD rig
+(cache 16 MiB, original main f1a6c8b vs this implementation, frames
+12–22 step 2, six original frames) retained identical RGBA SHA-256
+`9a0440423251f4e8240cb543b0172622ba44985191727f8b71f54008de0b13d6`,
+and identical patch/source cache counters, including 8,305,664-byte peak.
+Observed shared-machine raster times 9.590 / 7.808 s and Python peak
+RSS 96.406 / 96.262 MiB are not an acceleration claim; no default blend
+math was changed.
+
+Reproduce original native-HD independently editable lighting proof:
+
+```sh
+PYTHONPATH=. python examples/layer_lighting_demo.py renders/layer-lighting
+python -m anime_engine render renders/layer-lighting/scene.json --out renders/layer-lighting/proof.mp4 --cache-mib 16
+```
+
+The neutral original layered robot carries a multiply shadow, a moving
+screen reflection and an additive glint, all clipped by its separate live
+silhouette matte. `normal.json` contains the same artwork/animation/matte
+with ordinary alpha compositing. A shared-machine CLI run at native
+1080×1920, 12 FPS, rendered and fully verified 24/24 video frames (2s);
+independent `verify_mp4` also returned 24. Observed render+verify 50.78s,
+encode 49.79s, 92.043 MiB process peak RSS (not FFmpeg memory), optional
+16 MiB cache peak 16,758,276 bytes. Nonnormal per-pixel Python blending
+adds work; no real-time or speedup guarantee.
+
+Independent vectorized integer composition from the original source
+layer renders matched every RGB/alpha byte of three native source-frame
+probes (frames 4, 12, 20, 6,220,800 pixels). The corresponding decoded
+H.264 frames had mean channel absolute error 0.803/255, worst sampled
+mean 0.811/255. The new blend appearance differs from ordinary alpha-over
+at 728,169 pixels across the three reference frames; a before/after
+montage showed the shadow retaining material detail, the sweep brightening
+without flattening the white trim, and the additive glint strengthening
+the highlight within the edited silhouette. This visual example is
+diagnostic artwork, not a claim of photorealistic shading.
+
+The separate exact rational-reference tests cover random translucent source
+and backdrop pixels across multiple row blocks, opaque and transparent
+identities, placement validation, explicit normal/default equivalence,
+layer order, independently moved matte and target, source/cache immutability,
+budget rejection, bundle restoration and actual full decoded MP4.

@@ -54,3 +54,64 @@ def premultiplied_dissolve(first, second, weight):
                 out[i+2] = (a[i+2]*aa + b[i+2]*ba + half)//alpha
         result.paste(Image.frombytes("RGBA",(w,bottom-top),bytes(out)),(0,top))
     return result
+
+# Opt-in artistic layer blending. Normal still uses Pillow alpha_composite.
+BLEND_MODES = frozenset(("normal", "multiply", "screen", "add"))
+MAX_BLEND_LAYERS = 16
+MAX_BLEND_PIXELS = 64_000_000
+
+
+def blend_patch(canvas, patch, mode):
+    """Blend a positioned straight RGBA source over the existing backdrop.
+
+    The nonnormal modes implement the separable source-over blend equation
+    in stored RGB channel space, with integer premultiplied numerators and
+    one half-up output quantization. A transparent backdrop reveals the
+    unmodified source; a transparent source leaves the backdrop unchanged.
+    Only the canvas is written, never the input source/cache image.
+    """
+    source, (left, top) = patch
+    if (not isinstance(mode,str) or mode not in BLEND_MODES or
+            canvas.mode != "RGBA" or source.mode != "RGBA" or
+            left < 0 or top < 0 or left + source.width > canvas.width or
+            top + source.height > canvas.height or source.width < 1 or source.height < 1):
+        fail("blend requires a valid in-canvas RGBA patch and supported mode")
+    if mode == "normal":
+        canvas.alpha_composite(source, dest=(left,top))
+        return
+    w, h = source.size
+    for offset in range(0,h,ROWS):
+        end=min(offset+ROWS,h)
+        front=source.crop((0,offset,w,end)).tobytes()
+        back=canvas.crop((left,top+offset,left+w,top+end)).tobytes()
+        out=bytearray(back)
+        for i in range(0,len(front),4):
+            sa=front[i+3]
+            if sa == 0:
+                continue
+            ba=back[i+3]
+            if ba == 0:
+                out[i:i+4]=front[i:i+4]
+                continue
+            # W3C-style separable blending mixed by source-over coverage:
+            # ao = as + ab*(1-as); co = (1-as)*ab*Cb +
+            # (1-ab)*as*Cs + as*ab*B(Cb,Cs).
+            # All channel/alpha quantities below are integer 0..255.
+            alpha=255*sa + ba*(255-sa)
+            den=255*alpha
+            half=den//2
+            back_weight=(255-sa)*ba*255
+            source_weight=(255-ba)*sa*255
+            overlap=sa*ba
+            out[i+3]=(alpha+127)//255
+            for j in range(i,i+3):
+                cb,cs=back[j],front[j]
+                # Blend-function color numerator over 255.
+                if mode == "multiply":
+                    bnum=cb*cs
+                elif mode == "screen":
+                    bnum=255*(cb+cs)-cb*cs
+                else:
+                    bnum=255*min(255,cb+cs)
+                out[j]=(back_weight*cb + source_weight*cs + overlap*bnum + half)//den
+        canvas.paste(Image.frombytes("RGBA",(w,end-offset),bytes(out)),(left,top+offset))
