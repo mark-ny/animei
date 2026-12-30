@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.16.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.17.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.17: match-on-action editing and faster artist blending
+
+- Verify authored hard-cut landmark position and velocity continuity using explicit scene registration, and review pairs of actual boundary images using artist-selected projected landmarks. An original three-shot compass discovery example includes an independently re-inked insert, activation and reaction. See `docs/ACTING.md` and `docs/SHOT_MATCH.md`.
+- Accelerate nonnormal lighting blends using optional NumPy, with bounded scratch, exact integer alpha equations, pixel-identical output and a scalar fallback. Measured repeated native-HD frame-rendering benchmark is substantially faster with NumPy, with additional memory for the dependency. See `docs/PERFORMANCE.md`.
 
 ## Version 0.16: cinematic staging, camera framing and artist lighting
 

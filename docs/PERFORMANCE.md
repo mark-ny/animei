@@ -856,3 +856,112 @@ and backdrop pixels across multiple row blocks, opaque and transparent
 identities, placement validation, explicit normal/default equivalence,
 layer order, independently moved matte and target, source/cache immutability,
 budget rejection, bundle restoration and actual full decoded MP4.
+
+## Optional exact NumPy backend for nonnormal layer blending
+
+The same multiply/screen/add source-over equations now have an automatic
+optional vector backend. NumPy is loaded lazily only for actual nonnormal
+layer blending: ordinary alpha-over scenes keep their original Pillow path
+and incur no NumPy import for this feature. The scalar integer implementation
+remains available when NumPy is absent, without changing scene behavior.
+There is no new mandatory dependency. The existing optional `mesh` extra
+(`pip install .[mesh]`) also provides NumPy if a user elects to install it;
+mesh rendering itself still requires that optional dependency.
+
+Vector strips are capped to 65,536 source pixels and at most 64 rows,
+decreasing rows for wide patches. Only the overlapping nonzero-alpha
+subset is expanded to unsigned 32-bit arithmetic, not a whole-image float
+raster. Source-alpha zero preserves backdrop bytes (including hidden RGB).
+Backdrop-alpha zero reveals the source unchanged. The largest possible
+color numerator is 255⁴ = 4,228,250,625; including the half-denominator
+rounding term remains below 2³². Each contribution is nonnegative and
+the total bounded by that maximum, so uint32 operations do not wrap and
+there is no intermediate float quantization. Source patches remain
+immutable. The scalar fallback uses the same integer equation and legacy
+row buffer size. Direct programmatic `blend_patch(..., backend="python")`
+forces scalar for diagnostics, `backend="numpy"` requires the optional
+backend, and the Scene renderer uses `auto`.
+
+### Measured repeatable result
+
+The previous neutral native-HD lighting scene has three independently
+animated nonnormal passes, each with the original runtime alpha matte.
+A cProfile run of eight original frames (2–23, step 3) on the previous
+implementation showed `blend_patch` 7.796s cumulative out of 11.508s
+total (68%): the measured bottleneck, rather than a speculative change
+to ordinary affine rasterization.
+
+Reproduce in fresh processes (the second command simulates an actual
+unavailable NumPy import before any engine imports; use the non-mesh
+lighting fixture):
+
+```sh
+python examples/layer_lighting_demo.py renders/layer-lighting
+PYTHONPATH=. python examples/benchmark_layer_blend.py renders/layer-lighting/scene.json
+PYTHONPATH=. python examples/benchmark_layer_blend.py renders/layer-lighting/scene.json --without-numpy
+```
+
+Four serial profiles in vector/scalar/scalar/vector order, 16 MiB cache,
+same source artwork and native 1080×1920 output:
+
+| Backend | Raster seconds, repeats | CPU seconds incl. profile hashing, repeats | Python peak RSS MiB, repeats |
+| --- | --- | --- | --- |
+| Auto vector | 5.488 / 3.975 | 6.502 / 4.920 | 85.699 / 85.574 |
+| Scalar, NumPy unavailable | 11.923 / 11.870 | 11.871 / 11.993 | 77.699 / 77.609 |
+
+Median observed raster time 4.731 vs 11.896 s (60.2% less); process CPU
+median 5.711 vs 11.932 s (52.1% less). The higher vector RSS includes the
+optional library import and bounded numerical scratch; increase approximately
+8 MiB in these repeated profiles. All four runs and the pre-change profile
+had exactly identical concatenated RGBA SHA-256
+`867dbc86069e1d963a68225277cd78e19db19facedab2ee64996a46f01172788`
+and identical cache counters. This is a repeated improvement on this
+specific measured bottleneck, not a claim of faster ordinary transforms
+or a target-hardware guarantee.
+
+### Full native-HD export, with and without NumPy
+
+```sh
+python -m anime_engine render renders/layer-lighting/scene.json --out renders/layer-lighting/vector.mp4 --cache-mib 16
+```
+
+For the same actual CLI render call in a process with NumPy unavailable:
+
+```python
+import sys
+sys.modules["numpy"] = None
+from anime_engine.cli import main
+main(["render", "renders/layer-lighting/scene.json", "--out",
+      "renders/layer-lighting/scalar.mp4", "--cache-mib", "16"])
+```
+
+On the shared machine:
+
+| Full 24-frame / 2s native-HD lighting MP4 | Encode + verify | Peak Python RSS |
+| --- | ---: | ---: |
+| Exact previous main, scalar | 34.48s | 87.762 MiB |
+| Updated auto vector | 18.40s | 102.945 MiB |
+| Updated scalar fallback, NumPy unavailable | 41.53s | 89.344 MiB |
+
+Each CLI export verified 24/24 decoded frames, exact native frame PTS;
+the auto output was independently re-verified. Auto was 46.6% faster
+than the fresh previous-base full render in this observed run, and 55.7%
+faster than the updated missing-NumPy render. Shared-host variance is
+visible even between two scalar runs; the repeated profile CPU comparison
+is the more direct evidence. Vector peak RSS increased 15.2 MiB vs exact
+base, 13.6 MiB vs fallback, including NumPy library and scratch.
+All three full MP4 files were byte-identical (SHA-256
+`a80cbf0311a3d7f4922e18cbf2ca5c43daead1288f128c0358d38bf5fc7775e2`),
+with identical rendered content and no audio tracks in this neutral
+diagnostic. Independently decoded RGB24 framemd5 rows for all 24 frames
+(including timestamps) also matched exactly across all three files,
+SHA-256 of concatenated rows
+`e575523fc28200376a255239ef8c6f8f6486fe5a23dcda42a2653b225d6ff089`.
+Cache peaks were all 16,758,276 bytes.
+
+Regressions test all 65,536 possible source/backdrop alpha pairs with
+extreme/random colors including the uint32 worst case of opaque white,
+each blend mode, random exact rational-reference scene tests,
+multi-block offsets and source immutability, the vector scratch cap,
+actual optional import failure, and full Scene rendering parity against
+scalar fallback. No changed visual output or new installation requirement.

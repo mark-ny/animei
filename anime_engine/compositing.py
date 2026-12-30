@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
+from functools import lru_cache
 from PIL import Image
 
 from .core import fail
@@ -61,14 +62,104 @@ MAX_BLEND_LAYERS = 16
 MAX_BLEND_PIXELS = 64_000_000
 
 
-def blend_patch(canvas, patch, mode):
+# Bound vector temporaries independently of image width. This is a scratch
+# pixel cap, not a whole-image allocation or a cache.
+VECTOR_BLOCK_PIXELS = 65_536
+
+
+@lru_cache(maxsize=1)
+def _numpy_module():
+    # Import only for an actual nonnormal blend. Scenes using ordinary
+    # alpha-over do not acquire the optional numerical dependency.
+    try:
+        import numpy
+    except ImportError:
+        return None
+    return numpy
+
+
+def _blend_python(front, back, mode):
+    out=bytearray(back)
+    for i in range(0,len(front),4):
+        sa=front[i+3]
+        if sa == 0:
+            continue
+        ba=back[i+3]
+        if ba == 0:
+            out[i:i+4]=front[i:i+4]
+            continue
+        # W3C-style separable blending mixed by source-over coverage:
+        # ao = as + ab*(1-as); co = (1-as)*ab*Cb +
+        # (1-ab)*as*Cs + as*ab*B(Cb,Cs).
+        # All channel/alpha quantities below are integer 0..255.
+        alpha=255*sa + ba*(255-sa)
+        den=255*alpha
+        half=den//2
+        back_weight=(255-sa)*ba*255
+        source_weight=(255-ba)*sa*255
+        overlap=sa*ba
+        out[i+3]=(alpha+127)//255
+        for j in range(i,i+3):
+            cb,cs=back[j],front[j]
+            # Blend-function color numerator over 255.
+            if mode == "multiply":
+                bnum=cb*cs
+            elif mode == "screen":
+                bnum=255*(cb+cs)-cb*cs
+            else:
+                bnum=255*min(255,cb+cs)
+            out[j]=(back_weight*cb + source_weight*cs + overlap*bnum + half)//den
+    return bytes(out)
+
+
+def _blend_numpy(front, back, mode, np):
+    """The same integer equation as the scalar implementation, in a bounded block."""
+    src = np.frombuffer(front, dtype=np.uint8).reshape(-1,4)
+    dst = np.frombuffer(back, dtype=np.uint8).reshape(-1,4)
+    out = dst.copy()
+    active = src[:,3] != 0
+    # Both-transparent and source-transparent preserve hidden backdrop
+    # colors exactly; transparent backdrop reveals the original source.
+    reveals = active & (dst[:,3] == 0)
+    out[reveals] = src[reveals]
+    both = active & (dst[:,3] != 0)
+    if not np.any(both):
+        return out.tobytes()
+    s = src[both].astype(np.uint32)
+    b = dst[both].astype(np.uint32)
+    sa, ba = s[:,3:4], b[:,3:4]
+    cs, cb = s[:,:3], b[:,:3]
+
+    # Unsigned 32-bit is sufficient: max color numerator 255^4 =
+    # 4,228,250,625, plus half denominator <= 8,290,687, both together
+    # below 2^32. Every contribution is nonnegative and their sum is
+    # bounded by this maximum. No float, unassociate or intermediate
+    # quantization is introduced.
+    alpha = 255*sa + ba*(255-sa)
+    den = 255*alpha
+    back_weight = (255-sa)*ba*255
+    source_weight = (255-ba)*sa*255
+    overlap = sa*ba
+    if mode == "multiply":
+        blend = cb*cs
+    elif mode == "screen":
+        blend = 255*(cb+cs)-cb*cs
+    else:
+        blend = 255*np.minimum(255,cb+cs)
+    rgb = (back_weight*cb + source_weight*cs + overlap*blend + den//2)//den
+    out[both,:3] = rgb.astype(np.uint8)
+    out[both,3] = ((alpha[:,0]+127)//255).astype(np.uint8)
+    return out.tobytes()
+
+
+def blend_patch(canvas, patch, mode, *, backend="auto"):
     """Blend a positioned straight RGBA source over the existing backdrop.
 
-    The nonnormal modes implement the separable source-over blend equation
-    in stored RGB channel space, with integer premultiplied numerators and
-    one half-up output quantization. A transparent backdrop reveals the
-    unmodified source; a transparent source leaves the backdrop unchanged.
-    Only the canvas is written, never the input source/cache image.
+    The nonnormal modes use identical exact source-over equations in the
+    optional NumPy and scalar implementations. `auto` chooses NumPy only
+    when importable; `python` is useful as a deterministic reference
+    backend, and `numpy` explicitly requires the optional dependency.
+    Only the destination canvas is modified.
     """
     source, (left, top) = patch
     if (not isinstance(mode,str) or mode not in BLEND_MODES or
@@ -76,42 +167,25 @@ def blend_patch(canvas, patch, mode):
             left < 0 or top < 0 or left + source.width > canvas.width or
             top + source.height > canvas.height or source.width < 1 or source.height < 1):
         fail("blend requires a valid in-canvas RGBA patch and supported mode")
+    if backend not in ("auto","python","numpy"):
+        fail("blend backend must be auto, python or numpy")
     if mode == "normal":
         canvas.alpha_composite(source, dest=(left,top))
         return
-    w, h = source.size
-    for offset in range(0,h,ROWS):
-        end=min(offset+ROWS,h)
+    np = None if backend == "python" else _numpy_module()
+    if backend == "numpy" and np is None:
+        fail("NumPy blend backend requires optional NumPy")
+    w,h = source.size
+    # For exceptionally wide direct API inputs, fallback to the scalar
+    # path instead of violating the vector scratch cap.
+    if np is not None and w > VECTOR_BLOCK_PIXELS:
+        if backend == "numpy":
+            fail("blend width exceeds vector scratch budget")
+        np = None
+    rows = ROWS if np is None else min(ROWS, max(1,VECTOR_BLOCK_PIXELS//w))
+    for offset in range(0,h,rows):
+        end=min(offset+rows,h)
         front=source.crop((0,offset,w,end)).tobytes()
         back=canvas.crop((left,top+offset,left+w,top+end)).tobytes()
-        out=bytearray(back)
-        for i in range(0,len(front),4):
-            sa=front[i+3]
-            if sa == 0:
-                continue
-            ba=back[i+3]
-            if ba == 0:
-                out[i:i+4]=front[i:i+4]
-                continue
-            # W3C-style separable blending mixed by source-over coverage:
-            # ao = as + ab*(1-as); co = (1-as)*ab*Cb +
-            # (1-ab)*as*Cs + as*ab*B(Cb,Cs).
-            # All channel/alpha quantities below are integer 0..255.
-            alpha=255*sa + ba*(255-sa)
-            den=255*alpha
-            half=den//2
-            back_weight=(255-sa)*ba*255
-            source_weight=(255-ba)*sa*255
-            overlap=sa*ba
-            out[i+3]=(alpha+127)//255
-            for j in range(i,i+3):
-                cb,cs=back[j],front[j]
-                # Blend-function color numerator over 255.
-                if mode == "multiply":
-                    bnum=cb*cs
-                elif mode == "screen":
-                    bnum=255*(cb+cs)-cb*cs
-                else:
-                    bnum=255*min(255,cb+cs)
-                out[j]=(back_weight*cb + source_weight*cs + overlap*bnum + half)//den
-        canvas.paste(Image.frombytes("RGBA",(w,end-offset),bytes(out)),(left,top+offset))
+        out = _blend_python(front,back,mode) if np is None else _blend_numpy(front,back,mode,np)
+        canvas.paste(Image.frombytes("RGBA",(w,end-offset),out),(left,top+offset))

@@ -929,3 +929,90 @@ only its registered local assets, and creates a new shot composition
 without changing the source. Its touch is an explicitly computed and
 held FK fingertip pose; it is not collision detection, automatic
 lighting, a physical lens model or automatic cinematography.
+
+## Review match-on-action across independently staged hard cuts
+
+A frame-exact project can use distinct camera setups and independently
+registered artwork for a close insert. The artist can declare the same
+meaningful geometric landmarks on both sides of a cut (such as the
+fingertip, wrist and compass center), then verify their continuity in
+shared reference coordinates before exporting. The checker is a separate
+read-only command; it neither changes the timeline nor guesses a
+registration from pixels.
+
+```json
+{
+  "version": 1,
+  "cuts": [
+    {"outgoing":"setup","incoming":"insert","markers":[
+      {"id":"fingertip",
+       "out":{"layer":"right-hand","point":[438,493]},
+       "in":{"layer":"hand-close-control","point":[361.5,462],
+             "registration":{"scale":3.5,"translate":[-1420,-927.5]}},
+       "position_tolerance":0.01,"velocity_tolerance":0.01}
+    ]}
+  ]
+}
+```
+
+```sh
+python -m anime_engine.continuity project/project.json \
+    --review project/continuity-review.json > project/continuity-report.json
+```
+
+- A review names uniquely adjacent existing hard cuts, with up to 32
+  named markers per cut (up to 99 cuts). Each point is a **layer-local**
+  coordinate transformed by the actual scene world matrix, excluding
+  the camera. Choose registered artist landmarks rather than assuming
+  a whole layer's origin corresponds to the visible part.
+- The outgoing reference is sampled at the **exclusive source trim end**,
+  one frame after its last rendered image; the incoming marker is sampled
+  at its first rendered frame. This checks the expected continuation,
+  rather than requiring a moving actor to freeze across a cut.
+- Optional registration describes the artist-defined mapping from shared
+  reference coordinates into the current scene: positive scale,
+  translation and optional rotation. The checker inverts that similarity
+  so independently registered close-up drawings can be compared in
+  reference pixels. Identity is the default; the transforms are explicit
+  artist data, not inferred image matching.
+- Position error is Euclidean reference pixels. Velocity error is
+  reference pixels per frame, comparing one-frame forward displacements;
+  if the outgoing exclusive trim is exactly at the source end, its
+  reported velocity uses the backward displacement instead. Legitimate
+  acceleration or purposeful temporal discontinuities may require
+  different author tolerances or omitting that cut from the review.
+- The report names the exact timeline/source cut frames, markers,
+  positions, both errors and thresholds, and the number of reviewed
+  versus total hard cuts. Exceeding a declared threshold produces a
+  JSON failure report and exit code 2; bad specifications also exit 2.
+  Dissolves are deliberately excluded (their overlapping sources require
+  different interpretation).
+- A validated match is **geometric** at the selected landmarks, not a
+  whole-body similarity, pose/skin/lighting guarantee or quality score.
+  Inspect actual decoded images for silhouette, match-on-action,
+  eyelines, hand/prop occlusion, palette and post-cut timing. A cut may
+  intentionally show a different composition or change art details.
+
+The paired original explorer observatory example assembles three
+independent shots: medium setup and reach, a newly authored enlarged
+compass insert showing a needle turn and directional glow, and a
+closer reaction/release. The medium shots share the exact authored
+action tracks but have independently authored camera paths and half-open
+trims. The insert uses explicit cross-scale registration for the held
+fingertip, wrist and compass center.
+
+```sh
+PYTHONPATH=. python examples/explorer_edit_demo.py \
+  project/medium/explorer-scene.json project/insert-scene.json renders/explorer-edit \
+  --active-prop project/medium/prop-active.png
+python -m anime_engine.continuity renders/explorer-edit/project.json \
+  --review renders/explorer-edit/continuity-review.json
+python -m anime_engine render-project renders/explorer-edit/project.json \
+  --out renders/explorer-edit/discovery-edit.mp4
+python -m anime_engine verify-project renders/explorer-edit/project.json \
+  renders/explorer-edit/discovery-edit.mp4
+```
+
+This is an original stylized silent visual story with deliberately
+registered artwork and artist-directed animation, not automatic
+cinematography, physical compass simulation, or inferred continuity.
