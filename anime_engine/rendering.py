@@ -380,8 +380,13 @@ def render(scene, path, cache_mib=0):
         args = ["ffmpeg", "-v", "error", "-nostdin", "-f", "rawvideo",
                 "-pix_fmt", "rgb24", "-s", f"{scene.width}x{scene.height}",
                 "-r", str(scene.fps), "-i", "pipe:0"]
-        if scene.audio:
-            args += ["-i", str(scene.audio)]
+        recording = scene.audio
+        if recording:
+            # Project masters are validated as PCM WAV; force that demuxer
+            # and file-only access so a disguised playlist is never opened.
+            if getattr(scene, "audio_input_format", None) == "wav":
+                args += ["-xerror", "-protocol_whitelist", "file", "-f", "wav"]
+            args += ["-i", str(recording)]
         args += ["-map", "0:v:0"]
         if scene.audio:
             # The recording is a contiguous local sample stream positioned
@@ -400,12 +405,17 @@ def render(scene, path, cache_mib=0):
         _encode(args, scene, cache)
         encoded = time.monotonic()
         decoded, decoded_audio = _verify_mp4(tmp, scene)
+        # Recheck a project master identity after encoding and verification.
+        # Project.audio fails if the validated source changed; never publish
+        # an MP4 after a detectable concurrent edit to the recording.
+        if scene.audio != recording:
+            fail("audio source changed after validation")
         # Atomic publication after full verification; existing target is never replaced.
         os.link(tmp, path)
     return dict(output=str(path), frames=scene.frames, fps=scene.fps,
-                duration=scene.duration, size=list(scene.size), audio=bool(scene.audio),
-                audio_sample_rate=AUDIO_RATE if scene.audio else None,
-                audio_timeline_samples=audio_samples(scene) if scene.audio else None,
+                duration=scene.duration, size=list(scene.size), audio=bool(recording),
+                audio_sample_rate=AUDIO_RATE if recording else None,
+                audio_timeline_samples=audio_samples(scene) if recording else None,
                 decoded_audio_samples=decoded_audio,
                 seconds=round(time.monotonic() - start, 2), decoded_frames=decoded,
                 encode_seconds=round(encoded - start, 3), cache=cache.stats() if cache else None,
@@ -422,7 +432,7 @@ def _project_shot_report(project):
 
 
 def render_project(manifest, path, cache_mib=0):
-    """Validate a silent project, stream all trimmed shots into one MP4.
+    """Validate a project, stream all trimmed shots into one MP4.
 
     No intermediate per-shot H.264 encoding or concatenation. The timeline
     supplies source frames at the project's frame rate to the same bounded,
@@ -448,8 +458,11 @@ def verify_project_mp4(manifest, path):
     local = Path(path).resolve()
     if local.suffix.lower() != ".mp4" or not local.is_file():
         fail("verify-project requires an existing local MP4 file")
-    decoded = verify_mp4(local, project)
+    decoded, decoded_audio = _verify_mp4(local, project)
     return dict(valid=True, frames=project.frames, decoded_frames=decoded,
                 fps=project.fps, size=list(project.size),
-                duration=project.duration, audio=False,
+                duration=project.duration, audio=bool(project.audio),
+                audio_sample_rate=AUDIO_RATE if project.audio else None,
+                audio_timeline_samples=audio_samples(project) if project.audio else None,
+                decoded_audio_samples=decoded_audio,
                 shots=_project_shot_report(project))

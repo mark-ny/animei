@@ -329,3 +329,52 @@ constraint, or automated character-animation quality judge. An original characte
 needs separately designed artwork, expressive face/pose cels and thoughtful
 staging. Layer constraints and deformation remain the existing v1 engine's
 responsibility.
+
+## Prop-relative finger contacts and joint limits
+
+For a pinch or grip, two independently articulated fingers can hold different
+points on a translating and rotating prop. Unlike a world-space `point` or
+`path` pin, `follow` evaluates a point in the reference layer's local
+coordinates at each frame. This eliminates hand-authored world paths for every
+finger when the prop's motion changes. For example:
+
+```json
+{"target":"index_target","start":0.25,"end":1.75,
+ "fade_in":0.25,"fade_out":0.25,
+ "follow":{"layer":"prop","point":[0,-13]},
+ "joint_limits":{"lower":[0,145]}}
+```
+
+- `point`, `path` and `follow` are mutually exclusive. The optional
+  target-local `offset` still works with any of the three. The reference's
+  local coordinates use the existing scene affine convention (including its
+  pivot and all parent transforms). A reference must not be an IK bone or
+  target, or descend from one; this rejects circular/order-dependent locks.
+- Optional `joint_limits` has `upper` and/or `lower` inclusive angle pairs
+  in degrees, interpreted as the existing analytic IK solver's local angles.
+  A violated limit at any positively weighted contact frame fails compilation
+  rather than clamping the finger and introducing a misleading grip. A
+  positive bend has a positive lower-angle range; a negative bend has a
+  negative one. Limits do not constrain unconstrained motion outside the
+  active contact, and are not a general collision or anatomical solver.
+- Design independent palm and prop tracks, two jointed fingers (two IK
+  chains), correct sprite pivots, and rear/prop/front draw order. Author
+  matching gripping positions and fades; a contact target beyond physical
+  reach is still rejected. After editing a prop, rebake the recipe.
+- This preserves editable standard scene tracks and requires no runtime
+  extension, physics engine or external model.
+
+Original two-second illustrated engineering calibration:
+
+```sh
+python examples/pinch_grip_demo.py renders/pinch-grip
+python -m anime_engine.acting renders/pinch-grip/base.json renders/pinch-grip/acting.json --out renders/pinch-grip/scene.json
+python -m anime_engine validate renders/pinch-grip/scene.json
+python -m anime_engine render renders/pinch-grip/scene.json --out renders/pinch-grip/proof.mp4
+```
+
+Two fingers approach, hold a moving cartridge on opposite surfaces, and
+release. The stylized fixture demonstrates actual contact and joint timing,
+not finished artwork, photorealism, an automatic five-finger rig, or object
+physics. For production, independently review silhouette, contours, surface
+interpenetration, nail orientation and occlusion.

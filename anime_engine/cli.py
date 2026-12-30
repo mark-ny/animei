@@ -53,7 +53,7 @@ def main(argv=None):
     q=sub.add_parser("rigcheck");q.add_argument("scene");q.add_argument("--step",type=int,default=1)
     q=sub.add_parser("pose");q.add_argument("scene");q.add_argument("--frame",type=int,default=0)
     q=sub.add_parser("render");q.add_argument("scene");q.add_argument("--out",required=True);q.add_argument("--cache-mib",type=int,default=0)
-    q=sub.add_parser("render-project",help="render a validated silent shot timeline in one MP4");q.add_argument("project");q.add_argument("--out",required=True);q.add_argument("--cache-mib",type=int,default=0)
+    q=sub.add_parser("render-project",help="render a validated shot timeline and optional master recording in one MP4");q.add_argument("project");q.add_argument("--out",required=True);q.add_argument("--cache-mib",type=int,default=0)
     q=sub.add_parser("verify-project",help="recheck project output stream timing and full decode");q.add_argument("project");q.add_argument("video")
     q=sub.add_parser("profile",help="time and hash sampled RGBA frames without writing video");q.add_argument("scene");q.add_argument("--cache-mib",type=int,default=0);q.add_argument("--start",type=int,default=0);q.add_argument("--step",type=int,default=1);q.add_argument("--max-frames",type=int,default=120)
     q=sub.add_parser("lipsync");q.add_argument("audio");q.add_argument("--out",required=True);q.add_argument("--rhubarb",required=True);q.add_argument("--dialog");q.add_argument("--recognizer",choices=["pocketSphinx","phonetic"],default="pocketSphinx")

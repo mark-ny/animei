@@ -288,7 +288,7 @@ art quality, intentional multi-track mixing, or long-form studio production.
 
 ## Trimmed multi-shot export
 
-A validated silent shot project can use the same encoder as a single scene.
+A validated shot project can use the same encoder as a single scene.
 The exporter resolves, validates and streams source scenes at their authored
 frame rate. It renders each trimmed source frame exactly once in timeline
 order, feeds a single RGB stream to FFmpeg, and encodes one H.264 MP4. It does
@@ -304,10 +304,10 @@ The project manifest uses a common `canvas.width`, `canvas.height`, and
 half-open. For example `start:2,end:14` contributes 12 frames, not 13. The
 export report records these ranges explicitly; scene transforms and cels are
 evaluated at original source frame time, not shifted to the beginning of a
-trim. All included scenes must be silent at present. A scene with an audio
+trim. All included scenes must be silent. A scene with an audio
 asset is rejected rather than silently discarding it. This version supports
-hard cuts, not crossfades, multi-track audio, per-shot rate changes, or
-resumable rendering.
+hard cuts and a single optional local master recording, not crossfades,
+multi-track audio, per-shot rate changes, or resumable rendering.
 
 Original neutral two-shot diagnostic:
 
@@ -338,7 +338,7 @@ cache peak cached raster buffers 921,600 bytes; shared-machine figures are
 not a performance guarantee. Additional regression uses A→B→A trimmed source
 ranges with independently known per-frame colors; all seven decoded frames
 match the intended source frame within H.264 RGB tolerance, and cache on/off
-decoded bytes match exactly. Invalid audio-bearing projects, altered-length
+decoded bytes match exactly. Invalid audio-bearing source scenes, altered-length
 manifests, truncated MP4s, and mislabeled playlist inputs fail closed with
 no overwritten output.
 
@@ -348,3 +348,32 @@ time 1.88 s, peak Python RSS 25.57 MiB, same 921,600-byte cache peak. The
 machine had other active workloads, so the two timings should not be treated
 as a measured speedup. The isolated regression suite passed 66/66 tests
 (baseline plus the two project-export tests).
+
+
+## Project master recording audio timing
+
+Projects can retain a single authorized local PCM WAV master starting at
+project time zero while all source scenes remain silent. The renderer forces
+WAV input demuxing and local file access, normalizes the sample clock to
+48 kHz, then pads/trims to the same frame-authoritative sample count used by
+the single-scene export. It does not allocate a full decoded PCM timeline in
+Python; recording decoding and silence padding happen in FFmpeg. Verification
+reports both the expected presentation samples and fully decoded AAC samples.
+
+The original `examples/project_audio_demo.py` generated the same neutral
+360×640 12 FPS two-shot project and a 44.1 kHz mono PCM calibration file.
+A shared-cloud CLI run encoded and decoded 24 frames in 4.26 s
+(encode 3.494 s, Python peak RSS 25.863 MiB, 1 MiB optional cache peak
+921,600 bytes). Independent `verify-project` returned exactly 96,000
+presentation samples (2 s); 96,256 decoded AAC samples include 256 trailing
+codec pad samples. In 5 ms RMS windows, the three above-threshold decoded
+noise pulses were 0.380–0.440, 0.960–1.060 and 1.300–1.360 s, matching the
+authored windows. Immediately before and after the 1.000 s hard cut, RMS
+was 8,781 and 8,813 respectively (continuous energy across the edit). After
+1.6 s the decoded tail was exactly silent. Independent RGB frame comparison
+against source-frame rendering yielded mean 1.331/255, max per-frame mean
+1.423/255; boundary errors were 1.300 and 1.381/255, as expected for lossy
+H.264. These are modest diagnostic measurements, not proof of artistic
+quality or a speedup. The 29 FPS regression checks fractional-sample
+rounding, nonzero trim offsets, long-master truncation, short-master padding,
+and rejection of missing/late audio even with intact video.

@@ -1,8 +1,8 @@
 # Local multi-shot projects
 
 A project connects independently editable scenes into an original shot order.
-This first implementation is **hard-cut and silent**. It is not a full NLE,
-automatic layout tool or voice mixer. Draw and animate each shot normally with
+This implementation supports **hard cuts and an optional single master
+recording**. It is not a full NLE, automatic layout tool or voice mixer. Draw and animate each shot normally with
 Animei, then trim and assemble those scenes without rewriting their artwork,
 rigs, keyframes or camera. A single frame-accurate integer clock drives cuts.
 
@@ -88,6 +88,43 @@ one source scene at a time and keeps only one active decoded scene; compatible
 render caches are invalidated at switches. The `render-project` integration
 can stream frames without first building a directory of temporary PNGs.
 
+## Optional project master audio
+
+For an authorized local voice recording or a previously mixed PCM recording,
+add one optional top-level field to the manifest:
+
+```json
+"audio": "sound/master.wav"
+```
+
+The path is relative to the project directory, must be normalized and contained
+within it after symlink resolution, and must be an uncompressed mono/stereo
+PCM WAV (8–96 kHz, 1–4 bytes per sample, at most 64 MiB). Absent audio means a
+silent project. Empty/null audio, missing/escaping paths, disguised playlists
+and truncated recordings are rejected. No downloading or automatic mixing.
+
+Sample zero of the recording is project time zero. Shot trims and reorder
+operations preserve the master reference and its project-time alignment;
+they do **not** move audio with individual shots. If edits change the project
+length, export pads the recording with silence or trims it to the nearest
+48 kHz sample of the frame-authoritative project duration. Speech is never
+stretched. All scenes themselves must still be silent; attached shot audio
+is rejected even if a master recording is specified.
+
+```sh
+python examples/project_audio_demo.py renders/master-proof
+python -m anime_engine.timeline validate renders/master-proof/project.json
+python -m anime_engine render-project renders/master-proof/project.json --out renders/master-proof/proof.mp4
+python -m anime_engine verify-project renders/master-proof/project.json renders/master-proof/proof.mp4
+```
+
+This original diagnostic uses timed noise pulses, not a soundtrack. The
+renderer uses one H.264 video stream and one 48 kHz AAC audio stream; the
+verifier checks both streams' zero-start and duration, fully decodes all
+video frames and confirms contiguous decoded audio timestamps/sample counts.
+The MP4's presentation clock controls the end of playback (AAC may decode
+up to 1023 trailing pad samples). No per-shot clip transitions or mixing.
+
 ## Deliberate bounds and limitations
 
 - One version-1 local manifest, at most 1 MiB, 1–100 shots. IDs are unique
@@ -107,8 +144,8 @@ can stream frames without first building a directory of temporary PNGs.
   its already decoded artwork. No hidden frame resampling, speed remapping,
   optical interpolation, crossfade, nesting or mixed FPS.
 - A source scene with audio is rejected rather than silently dropping or
-  misaligning its narration. No source audio, project audio or music track
-  support yet. Use the separate scene workflow for verified recorded speech.
+  misaligning its narration. Use a pre-recorded local project master as above,
+  or the separate scene workflow for verified recorded speech.
 - This demonstration verifies real scene artwork, source trims and shot-aware
   cuts. It is an original neutral engineering storyboard, not a claim of
   studio-level anime quality, a desktop editing GUI or model training.

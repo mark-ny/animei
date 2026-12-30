@@ -2,6 +2,7 @@
 
 This module is deliberately a hard-cut assembly tool, not a compositor or
 audio mixer. Each shot refers to an ordinary, independently editable scene.
+An optional local master recording remains anchored to project time zero.
 """
 from __future__ import annotations
 
@@ -15,10 +16,12 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import wave
 
 from .core import MAX_FILE, MAX_FRAMES, Scene, fail, integer, read_json, local_file
 
 MAX_MANIFEST_BYTES = 1024 * 1024
+MAX_MASTER_AUDIO_BYTES = 64 * 1024 * 1024
 MAX_SHOTS = 100
 MAX_PROJECT_SECONDS = 300
 # Bound the validation work while permitting several detailed source scenes.
@@ -56,7 +59,7 @@ def _stamp(path):
     stat = path.stat()
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
-def _local_scene(root, name):
+def _local_path(root, name, *, suffix, limit, label):
     # Manifests use portable /-separated relative paths, never URLs, drive
     # names, parent traversal or unnormalised segments (even if they resolve
     # inside root). Resolve symlinks before checking actual containment.
@@ -64,15 +67,40 @@ def _local_scene(root, name):
             "\\" in name or ":" in name or
             any(ord(ch) < 32 or ord(ch) == 127 for ch in name) or
             any(part in ("", ".", "..") for part in name.split("/"))):
-        fail("shot scene must be a normalized local relative JSON path")
+        fail(f"{label} must be a normalized local relative {suffix} path")
     try:
         path = (root / name).resolve(strict=True)
     except (OSError, RuntimeError) as exc:
-        raise ValueError(f"missing or invalid scene path: {name}") from exc
-    if not path.is_relative_to(root) or not path.is_file() or path.suffix.lower() != ".json":
-        fail(f"missing or out-of-project shot scene: {name}")
-    if path.stat().st_size > MAX_FILE:
-        fail(f"shot scene exceeds source size limit: {name}")
+        raise ValueError(f"missing or invalid {label} path: {name}") from exc
+    if not path.is_relative_to(root) or not path.is_file() or path.suffix.lower() != suffix:
+        fail(f"missing or out-of-project {label}: {name}")
+    if path.stat().st_size > limit:
+        fail(f"{label} exceeds source size limit: {name}")
+    return path
+
+
+def _local_scene(root, name):
+    return _local_path(root, name, suffix=".json", limit=MAX_FILE, label="shot scene")
+
+
+def _master_recording(root, name):
+    """Accept bounded, ordinary PCM WAV; reject disguised playlists or corrupt media."""
+    path = _local_path(root, name, suffix=".wav", limit=MAX_MASTER_AUDIO_BYTES,
+                       label="project master audio")
+    try:
+        with wave.open(str(path), "rb") as stream:
+            channels, width, rate, count = (stream.getnchannels(), stream.getsampwidth(),
+                                             stream.getframerate(), stream.getnframes())
+            if (stream.getcomptype() != "NONE" or channels not in (1, 2) or
+                    width not in (1, 2, 3, 4) or not 8000 <= rate <= 96000 or count < 1):
+                fail("project master audio requires nonempty mono/stereo PCM WAV at 8–96 kHz")
+            # Check the declared PCM payload is actually present without holding
+            # a second copy of the recording in memory.
+            stream.setpos(count - 1)
+            if len(stream.readframes(1)) != channels * width:
+                fail("project master WAV data is truncated")
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("project master audio must be a valid uncompressed PCM WAV") from exc
     return path
 
 
@@ -109,8 +137,9 @@ class Project:
         self.path = Path(path).resolve()
         self.root = self.path.parent
         data = read_manifest(self.path)
-        if not isinstance(data, dict) or set(data) != {"version", "canvas", "shots"}:
-            fail("project requires exactly version, canvas and shots")
+        if (not isinstance(data, dict) or
+                not {"version", "canvas", "shots"} <= set(data) <= {"version", "canvas", "shots", "audio"}):
+            fail("project requires version, canvas and shots, optionally audio")
         integer(data["version"], "project version", 1, 1)
         canvas = data["canvas"]
         if not isinstance(canvas, dict) or set(canvas) != {"width", "height", "fps"}:
@@ -119,7 +148,19 @@ class Project:
         self.height = integer(canvas["height"], "height", 16, 3840)
         self.fps = integer(canvas["fps"], "fps", 1, 60)
         self.size = (self.width, self.height)
-        self.audio = None
+        self._audio_name = data.get("audio")
+        self._audio_path = None
+        self._audio_stamp = None
+        if "audio" in data:
+            # Resolve and check before/after reading the WAV header; recheck
+            # the same identity before use by the encoder.
+            candidate = _local_path(self.root, self._audio_name, suffix=".wav",
+                                    limit=MAX_MASTER_AUDIO_BYTES, label="project master audio")
+            before = _stamp(candidate)
+            self._audio_path = _master_recording(self.root, self._audio_name)
+            if self._audio_path != candidate or _stamp(candidate) != before:
+                fail("project master audio changed during validation")
+            self._audio_stamp = before
         raw = data["shots"]
         if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_SHOTS:
             fail("project requires 1-100 shots")
@@ -170,6 +211,18 @@ class Project:
         self._active_scene = None
         self._active_path = None
 
+    audio_input_format = "wav"
+
+    @property
+    def audio(self):
+        if self._audio_path is None:
+            return None
+        path = _local_path(self.root, self._audio_name, suffix=".wav",
+                           limit=MAX_MASTER_AUDIO_BYTES, label="project master audio")
+        if path != self._audio_path or _stamp(path) != self._audio_stamp:
+            fail("project master audio changed after validation; reopen project")
+        return path
+
     def _load_checked(self, path):
         try:
             scene = Scene(path)
@@ -178,7 +231,7 @@ class Project:
         if scene.size != self.size or scene.fps != self.fps:
             fail(f"shot scene canvas/FPS mismatch: {path.name}")
         if scene.audio is not None:
-            fail(f"shot scene has audio; project timelines currently require silent scenes: {path.name}")
+            fail(f"shot scene has audio; project timelines require silent scenes and may use a single master track: {path.name}")
         return scene
 
     def _dependency_stamps(self, scene):
@@ -227,13 +280,16 @@ class Project:
         return self._active_scene.frame(source_index, patch_cache=patch_cache)
 
     def manifest(self):
-        return {"version": 1,
+        data = {"version": 1,
                 "canvas": {"width": self.width, "height": self.height, "fps": self.fps},
                 "shots": [shot.manifest_row() for shot in self.shots]}
+        if self.audio is not None:
+            data["audio"] = self._audio_name
+        return data
 
     def summary(self):
         return {"valid": True, "size": list(self.size), "fps": self.fps,
-                "frames": self.frames, "duration": self.duration, "audio": False,
+                "frames": self.frames, "duration": self.duration, "audio": bool(self.audio),
                 "cuts": [shot.timeline_start for shot in self.shots[1:]],
                 "shots": [shot.summary() for shot in self.shots]}
 

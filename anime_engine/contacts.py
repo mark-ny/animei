@@ -60,7 +60,8 @@ def bake_contacts(scene, contacts):
     """Modify an already copied/compiled scene, leaving its other tracks intact.
 
     Contacts pin a two-bone IK endpoint or a target-local prop landmark
-    to a static or moving path in scene (not camera) space.
+    to a static or moving path in scene (not camera) space, or a point
+    attached to an independently animated reference layer.
     The caller is responsible for validating asset paths and image geometry.
     """
     if not isinstance(contacts, list) or len(contacts) > 128:
@@ -120,9 +121,9 @@ def bake_contacts(scene, contacts):
     intervals = {}
     for contact in contacts:
         if not isinstance(contact, dict) or set(contact) - {
-            "target", "start", "end", "point", "fade_in", "fade_out", "offset", "path"
+            "target", "start", "end", "point", "fade_in", "fade_out", "offset", "path", "follow", "joint_limits"
         }:
-            fail("contact: expected target, start, end, optional point/path/offset/fade_in/fade_out")
+            fail("contact: expected target, start, end, optional point/path/follow/offset/fade_in/fade_out/joint_limits")
         name = contact.get("target")
         if not isinstance(name, str) or len(by_target.get(name, [])) != 1:
             fail("contact target must identify exactly one existing IK chain")
@@ -136,14 +137,41 @@ def bake_contacts(scene, contacts):
         outgoing = _frame(contact.get("fade_out", 0), "contact fade_out", fps, frames)
         if incoming + outgoing >= end - start:
             fail("contact fades must leave a nonzero fully locked interval")
-        if "point" in contact and "path" in contact:
-            fail("contact point and path are mutually exclusive")
+        if sum(k in contact for k in ("point", "path", "follow")) > 1:
+            fail("contact point, path and follow are mutually exclusive")
+        follow = None
+        if "follow" in contact:
+            spec = contact["follow"]
+            if not isinstance(spec, dict) or set(spec) != {"layer", "point"}:
+                fail("contact follow requires layer and point")
+            ref = spec["layer"]
+            if not isinstance(ref, str) or ref not in ids:
+                fail("contact follow layer must exist")
+            # Prevent circular and order-dependent anchor feedback. The
+            # reference may belong to a normally animated hierarchy.
+            node = ref
+            while node is not None:
+                if node in controlled or node in by_target:
+                    fail("contact follow reference must be independent of IK bones and targets")
+                node = ids[node]["parent"]
+            follow = (ref, _xy(spec["point"], "contact follow point"))
+        limits = {}
+        if "joint_limits" in contact:
+            raw = contact["joint_limits"]
+            if not isinstance(raw, dict) or not raw or set(raw) - {"upper", "lower"}:
+                fail("contact joint_limits expects upper and/or lower angle ranges")
+            for joint, value in raw.items():
+                lo, hi = _xy(value, "contact joint angle range", 360)
+                if lo > hi:
+                    fail("contact joint angle range must increase")
+                limits[joint] = (lo, hi)
         anchor = _xy(contact["point"], "contact point") if "point" in contact else None
         offset = _xy(contact.get("offset", [0, 0]), "contact offset", 100000)
         path = _path(contact["path"], start, end, fps, frames) if "path" in contact else None
         intervals.setdefault(name, []).append({
             "start": start, "end": end, "fade_in": incoming,
             "fade_out": outgoing, "captured": anchor, "offset": offset, "path": path,
+            "follow": follow, "limits": limits,
         })
 
     # Ascending tree depth means a shoulder/hip controlled by another locked
@@ -196,7 +224,10 @@ def bake_contacts(scene, contacts):
                     # zero-translation target matrix maps its nib/landmark
                     # offset into the IK chain parent's coordinates.
                     dx, dy = point(matrix({**tr, "x": 0., "y": 0.}), *pin["offset"])
-                    if pin["path"] is not None:
+                    if pin["follow"] is not None:
+                        ref, local_point = pin["follow"]
+                        anchor = point(world(ref, locals_, cache), *local_point)
+                    elif pin["path"] is not None:
                         anchor = _path_at(pin["path"], i)
                     else:
                         if i == pin["start"] and pin["captured"] is None:
@@ -222,6 +253,13 @@ def bake_contacts(scene, contacts):
                             if dist < abs(chain.a - chain.b) - 1e-6 or dist > chain.a + chain.b + 1e-6:
                                 fail(f"{name}: unreachable locked contact at frame {i} ({t:.6g}s); adjust the body or anchor")
                         chain.apply(locals_)
+                        # Limits apply throughout weighted contact, including
+                        # approach/release. Fail rather than clamp and break
+                        # the endpoint lock. Angles use IK's local convention.
+                        for joint, (lo, hi) in pin["limits"].items():
+                            angle = locals_[getattr(chain, joint)]["rotation"]
+                            if not lo - 1e-6 <= angle <= hi + 1e-6:
+                                fail(f"{name}: {joint} joint angle {angle:.4g} outside [{lo:g}, {hi:g}] at frame {i}")
                         # A changed target/bone can affect descendants.
                         cache.clear()
                         if weight == 1.:

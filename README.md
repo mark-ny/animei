@@ -4,13 +4,19 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.7.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.8.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.8: project narration, moving grips and recovery checkpoints
+
+- Project timelines accept one bounded, local master PCM WAV track starting at project time zero. Verified frame-authoritative AAC timing spans scene cuts with deterministic padding/trimming. Shot-level audio remains rejected rather than inconsistently mixed. See `docs/TIMELINE.md`, `docs/PERFORMANCE.md` and `examples/project_audio_demo.py`.
+- Articulated two-link hands can follow moving prop-local contact anchors with optional joint-angle limits, preserving independently authored prop motion and release. See `docs/ACTING.md` and `examples/pinch_grip_demo.py`. No collision simulation or automatic anatomical rigging.
+- Content-addressed project checkpoints compare shot ordering/trims and validated local scene/artwork/cue/audio dependencies, and restore to a new manifest without overwriting or silently ignoring changed assets. See `docs/PROJECT_HISTORY.md`. Checkpoints are manifest recovery, not full media backups.
 
 ## Version 0.7: editable mouth timing and multi-shot projects
 
 - Bake authored Rhubarb-compatible mouth cues to editable frame-exact cels, with overlap-based quantization, bounded short-closure preservation and diagnostics for unrepresented cue intervals. Preserves independent blinks, poses and authorized local narration. See `docs/ACTING.md` and `examples/lip_bake_demo.py`. This does not provide speech recognition.
 - Author a local multi-shot project manifest with matching dimensions/fps, half-open source ranges, explicit trim/reorder/save operations and one active decoded source scene. See `docs/TIMELINE.md` and `examples/timeline_demo.py`.
-- `render-project` streams all silent project shots through one encoder; `verify-project` validates local MP4 timing and full decode. See `docs/PERFORMANCE.md` and `examples/project_export_demo.py`. Audio-bearing source scenes are rejected rather than silently dropped. Cross-shot audio and compositing transitions remain future work.
+- `render-project` streams all silent project shots through one encoder; `verify-project` validates local MP4 timing and full decode. See `docs/PERFORMANCE.md` and `examples/project_export_demo.py`. Audio-bearing source scenes are rejected rather than silently dropped. Version 0.8 adds one project-level master audio track; independently mixed shot audio and compositing transitions remain future work.
 
 ## Version 0.6: expressive face authoring and frame-aligned audio
 
