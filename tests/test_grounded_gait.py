@@ -72,3 +72,53 @@ class GroundedGaitTest(unittest.TestCase):
         bad_scene["layers"].append({"id":"grounded-sole-left"})
         with self.assertRaisesRegex(ValueError,"anchor ID"):
             compile_acting(bad_scene,self.recipe)
+
+    def test_exact_toe_off_and_heel_strike_roll_landmarks(self):
+        recipe=copy.deepcopy(self.recipe)
+        right=recipe["grounded_gait"]["feet"]["right"]
+        right.update(heel=[56,65],toe=[64,65])
+        step=recipe["grounded_gait"]["steps"][0]
+        step.update(roll={"toe_frames":2,"heel_frames":3,"toe_degrees":20,"heel_degrees":15},pitch=0)
+        # Crouch enough during transition for the bounded rig.
+        out=compile_acting(self.scene,recipe)
+        rows={l["id"]:l for l in out["layers"]}
+        tracks={n:Track(l.get("transform"),l.get("keyframes"),2) for n,l in rows.items()}
+        for i in range(25):
+            cache={}
+            def world(n):
+                if n not in cache:
+                    l=rows[n];m=matrix(tracks[n].evaluate(i/12),l["pivot"])
+                    cache[n]=multiply(world(l["parent"]),m) if l.get("parent") else m
+                return cache[n]
+            foot=world("right-foot")
+            self.assertLess(math.dist(point(world("left-foot"),40,65),(40,65)),1e-6)
+            if i<=2:
+                self.assertLess(math.dist(point(foot,60,65),(60,65)),1e-6)
+            if 2<=i<=4:
+                self.assertLess(math.dist(point(foot,64,65),(64,65)),1e-6)
+                self.assertLessEqual(point(foot,56,65)[1],65+1e-6)
+            if 12<=i<=15:
+                self.assertLess(math.dist(point(foot,56,65),(66,65)),1e-6)
+                self.assertLessEqual(point(foot,64,65)[1],65+1e-6)
+            if i>=15:
+                self.assertLess(math.dist(point(foot,60,65),(70,65)),1e-6)
+            if i==4:
+                self.assertAlmostEqual(math.degrees(math.atan2(foot[1],foot[0])),20)
+            if i==12:
+                self.assertAlmostEqual(math.degrees(math.atan2(foot[1],foot[0])),-15)
+
+    def test_roll_validation(self):
+        recipe=copy.deepcopy(self.recipe)
+        feet=recipe["grounded_gait"]["feet"]
+        feet["right"].update(heel=[56,65],toe=[64,65])
+        step=recipe["grounded_gait"]["steps"][0]
+        step.update(roll={"toe_frames":2,"heel_frames":3,"toe_degrees":20,"heel_degrees":15})
+        bad=copy.deepcopy(recipe);bad["grounded_gait"]["feet"]["right"]["heel"]=[56,66]
+        with self.assertRaisesRegex(ValueError,"horizontal bind sole"):compile_acting(self.scene,bad)
+        bad=copy.deepcopy(recipe);bad["grounded_gait"]["steps"][0]["roll"]["toe_frames"]=5
+        with self.assertRaisesRegex(ValueError,"intervals"):compile_acting(self.scene,bad)
+        bad=copy.deepcopy(recipe);bad["grounded_gait"]["steps"].append(
+            {"foot":"left","start_frame":14,"end_frame":20,"point":[45,65],"lift":4,"pitch":0})
+        with self.assertRaisesRegex(ValueError,"intervals"):compile_acting(self.scene,bad)
+        bad=copy.deepcopy(recipe);del bad["grounded_gait"]["feet"]["right"]["toe"]
+        with self.assertRaisesRegex(ValueError,"provided together"):compile_acting(self.scene,bad)

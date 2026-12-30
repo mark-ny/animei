@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.23.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.24.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.24: heel-toe stride, authored turn drawings and local setup doctor
+
+- Compile optional artist-registered heel and toe contacts with bounded foot pitch during stance transitions. The original portal stride uses independently authored intermediate torso/head drawings and tapered trouser silhouettes, with a more extended support leg and clearer toe-off and heel strike. See `docs/PORTAL_STRIDE.md` and `docs/ACTING.md`. This is authored, stylized motion, not automatic balance physics.
+- Run the offline local dependency doctor (`python -m anime_engine.doctor`, optionally `--require-mesh`) for a small actual render, decode and audio check. See `docs/LINUX_SETUP.md`. It reports local dependencies and bounded smoke measurements without installing software or promising performance on another computer.
 
 ## Version 0.23: profile walking, portal depth and faster opaque lighting blends
 

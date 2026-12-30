@@ -1290,3 +1290,42 @@ rather than faking disappearance with a fade. This is a single continuous
 six-second shot and has no editorial cut to hide foot motion. Artist
 choreography determines the stride and timing; it is not an automated
 collision, balance or physically simulated walking model.
+
+### Artist-directed heel strike and toe-off
+
+The optional roll extension to `grounded_gait` keeps a different point
+of the **same rigid boot** planted through departure and touchdown.
+Declare heel and toe landmarks on the level bind sole, with the sole
+point strictly between them. A step can then contain:
+
+```json
+{"foot":"right","start_frame":6,"end_frame":16,
+ "point":[600,1666],"lift":38,"pitch":0,
+ "roll":{"toe_frames":2,"heel_frames":2,"toe_degrees":16,"heel_degrees":10}}
+```
+
+Toe roll occupies the frames immediately before swing start; heel roll
+occupies those after swing end. Positive authored degree magnitudes
+raise the opposite end of the boot, accounting for the direction of
+its bind sole. The compiler derives the virtual sole target from the
+exact stationary heel/toe pivot and rotated offset, then solves the same
+fixed-length artist FK chain. Swing moves between the rotated endpoints
+with the existing quartic lift envelope; flat stance still pins the
+original sole and zero pitch. Expanded roll/swing intervals must remain
+ordered, nonoverlapping and within the shot so the opposite foot always
+has support. This is frame-sampled artist animation; no collision or
+weight/balance dynamics, automatic terrain, or articulated toe joint.
+
+`examples/explorer_portal_roll_demo.py` uses the refined native profile
+fixture, intermediate turn state and explicitly timed pelvis trajectory
+with continuous horizontal velocities. Four strides include exact toe-off
+and heel strike rather than only a flat boot swing. Compare against the
+original portal example with the same author-defined rig; the change
+does not imply motion-capture realism.
+
+The native refined example exports a two-trim project because the three
+complete redraw banks plus full-resolution stage exceed the single
+scene asset budget. Both trims use the same source frame times and
+identical camera; the overlapping boundary redraw is pixel-identical.
+This is an asset-memory split of one continuous shot, not a visible
+editorial cut or a restart of the gait.
