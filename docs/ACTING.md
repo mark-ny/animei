@@ -1160,3 +1160,52 @@ the final presentation, needle/glow reaction and torso weight shift.
 Source art is copied into a new shot; the original scene is not edited.
 It is an intentionally limited-animation, native-HD original character
 calibration rather than a claim of learned whole-body acting.
+
+### Grounded full-body stance and swing
+
+For artist rigs with `thigh → shin → foot` full-canvas pivots, `grounded_gait`
+creates two independent scene-space sole controls and uses the bounded FK
+endpoint+orientation solver. Unlike the older ankle-only IK gait, a sole
+landmark stays put **and the foot does not rotate** throughout stance.
+Both limbs retain their bind lengths; the compiler rejects impossible reach,
+joint-angle violations, overlapping swings, and generated ID collisions.
+
+```json
+{
+  "version": 1,
+  "grounded_gait": {
+    "feet": {
+      "left": {"thigh":"left-thigh", "shin":"left-shin", "foot":"left-foot",
+        "sole":[310,1666], "point":[310,1666], "bend":-1,
+        "joint_limits":{"upper":[-90,90],"lower":[-100,100],"hand":[-90,90]}},
+      "right": {"thigh":"right-thigh", "shin":"right-shin", "foot":"right-foot",
+        "sole":[550,1666], "point":[550,1666], "bend":1,
+        "joint_limits":{"upper":[-90,90],"lower":[-100,100],"hand":[-90,90]}}
+    },
+    "steps": [
+      {"foot":"right", "start_frame":8, "end_frame":18,
+       "point":[720,1666], "lift":35, "pitch":12}
+    ]
+  }
+}
+```
+
+The step path has smooth horizontal travel, a quartic lift arc, and a
+quartic pitch envelope in degrees (zero endpoint speed and zero pitch at
+touchdown). Plant orientation is zero in world space; draw the neutral boot
+with its sole level. Specify a scene-space landing point and lift in pixels,
+and animate the pelvis/body independently to maintain physical support and
+reachable legs. One foot remains in stance at all times. This does not
+infer balance, weight, collision, anatomy, terrain, or physically accurate
+heel/toe roll. Inspect art/mesh deformation and the actual silhouette before
+final rendering. Generated controls are editable ordinary keyframes.
+
+The original native full-body working example
+`examples/explorer_grounded_lift_demo.py` expects the registered full-body
+explorer fixture and, if the source stage contains a baked shadow,
+`--shadow-source` accepts a clean stage PNG plus separated native
+`ground-shadow.png`. It makes a 5.5-second 1080×1920 limited-animation shot
+at 12 fps with a right-foot swing, crouch, lantern handle contact, lift,
+rise and a left-foot recovery step. The shadow moves with the stance
+rather than sliding independently. This example's choreography is explicitly
+authored to this rig, not universal automatic animation.

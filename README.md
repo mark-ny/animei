@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.19.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.20.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.20: grounded full-body acting, geometry revisions and guided studio
+
+- Compile artist-authored grounded steps with independently locked sole position and pitch. A fresh original full-body explorer performs a step, crouch, lantern pickup and recovery with two connected trouser meshes and visible feet. See `docs/ACTING.md`.
+- Review the changed silhouette of a registered drawing before applying a checksum-bound, independently saved artwork revision; preserve explicit pivot and mesh coverage. See `docs/GEOMETRY_REVISION.md`.
+- Use the optional guided local studio CLI for validated project creation, resource checks, storyboard and actual range preview, revision comparison, portable recovery, and independently verified export. See `docs/STUDIO.md`. Human visual and audio approval remains necessary.
 
 ## Version 0.19: registered art revisions, bilateral grip and resource preflight
 

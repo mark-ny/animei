@@ -80,7 +80,7 @@ def compile_acting(scene, recipe):
     Optional contact pins are baked into existing IK target tracks.
     Drawn eyelid states are compiled to frame-aligned held cels.
     """
-    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts", "blinks", "gait", "performance", "inbetweens", "camera_framing", "grip_mounts", "fk_grips"}, "acting recipe")
+    _fields(recipe, {"version", "poses", "beats", "secondary", "contacts", "blinks", "gait", "performance", "inbetweens", "camera_framing", "grip_mounts", "fk_grips", "grounded_gait"}, "acting recipe")
     if recipe.get("version") != 1:
         fail("acting recipe version must be 1")
     scene = copy.deepcopy(scene)
@@ -226,7 +226,10 @@ def compile_acting(scene, recipe):
     from .grip_mount import bake_mounts
     bake_mounts(scene, recipe.get("grip_mounts", []), fps, frames)
     from .fk_grip import bake_fk_grips
-    bake_fk_grips(scene, recipe.get("fk_grips", []), fps, frames, recipe.get("grip_mounts", []))
+    from .grounded_gait import grounded_gait
+    sole_grips = grounded_gait(scene, recipe.get("grounded_gait"), fps, frames)
+    bake_fk_grips(scene, [*_array(recipe.get("fk_grips", []), "fk_grips", 8), *sole_grips],
+                  fps, frames, recipe.get("grip_mounts", []))
     for name, cels in schedules.items():
         layers[name].pop("asset")
         layers[name]["cels"] = cels
