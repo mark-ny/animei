@@ -1381,3 +1381,30 @@ emotion inference or an anatomical/physics simulation. Mouth drawings
 are silent expressions; no audio is created or implied. The previous
 dialogue portrait is useful for before/after visual craft comparison
 but is a distinct performance, not an identical-timing A/B test.
+
+### Independently edited facial paint and light reaction
+
+`examples/explorer_layered_light_demo.py` stages a five-second silent
+original reaction using the layered portrait source. Four head passes
+(base, shadow, highlight, line) and three separately drawn expression
+passes (eyes, brows, mouth) are treated as one seven-layer atomic pose
+bank. Changing head orientation switches all seven registered drawings
+together; shadow/highlight opacity remains independently editable. The
+source artist's line does not crossfade or drift when a light changes.
+
+The map's small glyph first flickers, then emits a stronger pulse. Eyes
+lead attention, the head and torso recoil, and the free hand opens and
+rises toward the chest in a protective gesture. It does not pretend to
+touch an unseen surface. A sustained frame group lets the gesture read;
+the reflected light subsides, the arm lowers, and a blink conceals a
+synchronized frontal redraw. The map stays attached at the exact
+registered left-hand grip through the whole shot. This is a deliberate
+silent performance, not simulated natural optics or automatic acting.
+
+The recipe writes both the compiled scene and a controlled comparison
+scene with identical geometry, exposures, camera and line work but
+opening-state illumination held fixed. This permits actual same-frame
+pixel comparison of the artist-painted light changes; it is not an
+identical-action A/B comparison against the earlier dialogue or map-point
+story. All source art remains local and the example refuses to overwrite
+a nonempty output directory.

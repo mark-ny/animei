@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.26.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.27.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.27: editable face lighting layers and scene revision review
+
+- New original registered portrait separates skin/base, shadow, highlight and clean linework into editable per-pose layers, removing the prior nose blur artifact. Existing OpenRaster handoff demonstrates non-destructive palette revision with unchanged alpha and source assets; a silent reaction example animates linked facial layers and motivated map lighting. See `docs/LAYERED_FACE_PORTRAIT.md` and `docs/ACTING.md`.
+- Compare selected actual evaluated native frames of two preserved revisions of the same shot, with exact RGBA, alpha and neutral-matte change bounds, layer/source differences, and a before/after contact sheet. This is a technical comparison tool, not automated aesthetic approval. See `docs/SCENE_REVISION.md`.
 
 ## Version 0.26: refined portrait acting and opt-in affine source-cache windows
 
