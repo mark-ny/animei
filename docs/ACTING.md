@@ -1434,3 +1434,32 @@ All timing, rotation, art exposures and camera edits remain editable;
 there is no physical collision, torque or material simulation. The
 example exports a three-trim project and refuses to overwrite an
 existing nonempty proof folder.
+
+### Grounded original courier retrieval
+
+`examples/courier_capsule_retrieval_demo.py` uses the independently
+drawn original adult courier source with linked body, head and face
+poses, articulated trousers/sleeves and a separately drawn pinching
+hand. The character notices a capsule on a stone step, shifts weight,
+steps closer, bends, grasps the handle, rises and takes a small
+recovery step before inspecting the object. The capsule remains
+stationary until the authored grip is established; then the separate
+prop path and exact FK hand pin travel together. This is not a
+collision or physics simulation.
+
+The motion uses the existing grounded gait and moving FK grip tools
+with artist-registered sole, wrist and handle coordinates. The step
+and crouch are authored, with linked independently drawn body/face
+states rather than a single rotated image. The example checks the
+actual ink coverage of the four source anchors, fixed support
+contacts, visible boot silhouette penetration, foot target angle,
+arm/leg joint coherence, stationary initial prop, moving grip and
+linked exposures. It does not infer body weight or contact pressure.
+The actual artist has to approve the poses, hand anatomy, ground
+clearance and final decoded motion, not just geometry measurements.
+
+Use the original courier's `courier-scene.json` and
+`courier-model-sheet.json` in the same folder, compile to an empty
+output directory, preview the opening, crouch/contact and payoff,
+then render and verify the silent native-HD scene with the ordinary
+CLI. No new voice or music is implied.

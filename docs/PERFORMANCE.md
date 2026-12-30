@@ -1584,3 +1584,146 @@ These complete raw runs had different concurrent workload conditions, so
 the elapsed difference is an observation, not an attributable speed claim;
 the exact byte parity, cache ledger and reduced conversion-work counters
 are the reproducible evidence.
+
+### Optional exact held-frame compositor reuse
+
+Some animation shots intentionally hold an identical evaluated pose and
+camera for many frames. The ordinary raster cache can reuse transformed
+source patches, but still composes the full scene every frame. A separate,
+explicit opt-in skips repeat composition only for **exact** evaluated states
+in the normal renderer/profile workflow:
+
+```sh
+# Find actual repeated composition work on a selected native scene.
+ANIMEI_FRAME_REUSE=0 python -m anime_engine profile shot.json --cache-mib 0 --start 0 --max-frames 16
+ANIMEI_FRAME_REUSE=1 python -m anime_engine profile shot.json --cache-mib 0 --start 0 --max-frames 16
+# Normal verified encoding still emits every required frame and keeps the
+# original frame rate, timing, audio and all cut intervals unchanged.
+ANIMEI_FRAME_REUSE=1 python -m anime_engine render shot.json --out held-review.mp4
+ANIMEI_FRAME_REUSE=1 python -m anime_engine render-project project.json --out held-project.mp4
+```
+
+The flag defaults to `0`. It is independent of `--cache-mib`,
+`ANIMEI_AFFINE_WINDOW`, and `ANIMEI_CACHE_SCAN_RESISTANT`; it can work with
+no pixel-patch cache at all. The direct `Scene.frame` / `Project.frame` APIs
+and specialized layer passes remain unchanged. The internal render/profile
+wrapper owns one previous full RGBA result, capped at 16 MiB (a native
+1080×1920 RGBA frame is 8,294,400 bytes). This is **separate** from the
+existing selected patch-cache budget. Oversized output or an unknown render
+wrapper bypasses it. No pixel buffer or old decoded scene is added to an
+unbounded cache. A different evaluated state discards the old result before
+rendering another.
+
+Reuse is conservative, not a time threshold or approximate similarity
+check. It requires the same immutable loaded scene identity and same shot
+ID epoch (even hard cuts back to the same source reset the hold), exact
+bit representations of evaluated camera channels, every layer's evaluated
+world matrix and inherited opacity after IK, the currently selected mouth
+or held cel image identity, animated mesh morph weights, loaded bind
+matrices and layer/source/matte/blend relationships. Null and hidden layers
+are included. Scene assets, rig topology, and loaded artwork are immutable
+while a render operates, as in the existing raster cache; this is not a
+mutation-aware public editing cache. The previous scene identity is weakly
+referenced, so it cannot retain a prior decoded scene at a shot change or
+mistake a recycled object identity for a valid hit. The project uses its
+ordinary checked source paths and source loading/rebinding lifecycle before
+a reuse hit; the wrapper does not weaken existing source validation. Each
+dissolve frame bypasses reuse and resets the retained state, including
+same-source overlaps. Unknown render wrappers and oversized output fall
+back to ordinary rendering. Supported ordinary PreviewRange outputs use
+the same source-range mapping and fixed downsample size.
+
+The renderer reports `frame_reuse` counts only when enabled: requests,
+reused, rendered, signature checks, bypasses and peak retained pixel bytes.
+Each frame is still emitted and fully verified by the existing encoder,
+including audio sample timing. No frame-rate manipulation, interpolated
+substitution or presentation-time change occurs. The private saved result
+is read only by the existing profile hasher or encoder; callers of direct
+frame APIs do not get a mutable shared image. Patch-cache counters reflect
+only frames actually composed under reuse, and its separate byte ledger is
+unchanged. A dynamically moving scene can spend extra time evaluating state
+and see no hits; measure the actual workload. The new one-frame bound is
+not a total-process RSS or host-memory guarantee.
+
+Measured original native scene sample: the existing lockbox insert source
+(full scene source, not the trimmed project shot) has 34 bit-exact consecutive
+held states at frames 1–34. Six final-code independent samples of source
+frames `[0,16)` at 1080×1920, 24fps, without the existing patch cache, all
+had identical native RGBA SHA-256
+`371ae52c019541e040014f206a5082e51cf446d3cb7f94e2a1b79cfc1556eec2`.
+All three enabled runs reused 15 results and rendered one. Baseline elapsed
+14.844/14.567/23.855 seconds versus 1.401/1.490/1.698 seconds enabled under
+shared engineering load. Python peak RSS for these particular runs was
+149.855–149.859 MiB baseline versus 142.781–143.109 MiB enabled. The retained
+result was exactly 8,294,400 bytes. In a separate one-pair 64 MiB patch-cache
+sample of the same held frames, the same raw hash and 15 reusable states
+were verified, elapsed 34.037 versus 3.804 seconds, Python RSS226.859 versus
+212.734 MiB. These are measured savings **for the exact held frames**;
+the separate cache budget and possible transient memory are not bounded by
+that observed RSS.
+
+An actual moving native decision portrait source (frames `[54,62)`) had
+zero reused frames in two enabled samples. All four runs matched identical
+native RGBA SHA-256
+`049f5d9f420741eba7a4037b68aa3dbc520f888b61fd7514b95b72290db4cc1b`.
+Timing was mixed (baseline19.644/13.718 seconds; enabled15.501/14.775),
+with no compositing reduction. The extra evaluation and retained result
+can be wasted on continuous motion, so keep the default if there are no
+holds.
+
+The actual three-shot lockbox project uses the close-insert source trim
+`[40,80)`, so those 34 exact opening source holds are **not** included in
+its final project edit. The project instead has seven exact opening
+medium-shot holds. Independent samples of 15 full native project frames
+(0–8, 39–41, 79–81) were pixel-exact by individual RGBA hashes with reuse
+on/off, including both scene cuts, under the same 64 MiB windowed and
+scan-resistant patch-cache setting. Seven requests reused and eight rendered;
+observed wall 27.981 versus 25.877 seconds and Python RSS413.562 versus
+410.559 MiB, a single shared-load observation rather than a general project
+speed claim.
+
+The new original full-body courier scene (native 1080×1920, 108 frames at
+24fps) provided a deliberately difficult continuous-motion case. Its entire
+exact-state scan found **zero adjacent bit-exact holds**, even in the nearly
+still opening. Twelve independently evaluated native sampled frames
+0/1/2/3/4/37/39/44/48/73/101/104 matched individually with reuse on/off,
+all 12 composed normally. Under the same 64 MiB windowed/scan-resistant
+cache budget, the single shared-load sample elapsed 5.134 versus 7.009
+seconds; Python RSS479.168 versus 488.266 MiB. Enable this feature only for
+workloads with measured exact holds; no generic speed or memory improvement
+is implied by the feature.
+
+The complete actual lockbox timeline additionally rendered and independently
+verified all 120 H.264 frames at 1080×1920/24fps/5 seconds, silent, with the
+existing windowed/scan-resistant 64 MiB patch cache and held-frame reuse.
+It was byte-identical to the independent earlier full-project original MP4,
+SHA-256 `4830f3f0a149edebe121ce9f4d7ff9f949631df104a7deaa22841f3354f802ba`.
+The full render reported 7 reused / 113 composed requests; the timeline
+still presented every 120 frames. Measured peak retained frame bytes
+8,294,400 and existing patch-cache peak bytes 67,106,896 were within their
+respective separate limits. Observed wall 229.69 seconds and Python RSS
+413.898 MiB under shared workload are proof telemetry, not a comparison
+or throughput guarantee.
+
+Independent complete native lockbox insert *source scene* proof (all 120
+source frames, including the held opening): ordinary uncached and opt-in
+uncached profile runs produced identical uncompressed RGBA SHA-256
+`624e86456d24c588fc6a89e8c5655628c26ca41129402498a6970cabdcd0f70c`.
+Enabled reported 34 reused / 86 composed frames. Full raw elapsed was
+204.917 versus 207.323 seconds, CPU197.089 versus190.414 seconds and Python
+RSS149.973 versus151.102 MiB under changing shared-workload conditions.
+The clear held-only work reduction does not imply a reliable full-scene
+wall-time or total-memory gain.
+
+Two separately encoded full native source MP4s were byte-identical SHA-256
+`181c53e46bf655b516f73aebb0213b53a8c384b5b98501c91c9fb27c297e863b`.
+Each fully verified 120/120 frames at1080×1920,24fps,5 seconds (silent).
+Separate FFmpeg RGB decoding yielded 746,496,000 bytes each, identical SHA-256
+`5c186df2cb6ed0488ec4980fe7e567ed264d79f571f8f216d8250ce58b63d649`.
+The actual enabled encoder likewise reported 34 reused/86 composed requests,
+8,294,400 peak retained frame bytes, no additional patch cache. Its measured
+elapsed 212.79 seconds versus preceding baseline273.60; Python peak RSS
+162.992 versus163.844 MiB. Those runs occurred with different concurrent
+workloads, and the complete raw elapsed result above was mixed. Exact state
+hits, byte parity and bounded memory accounting are the reproducible evidence;
+choose opt-in based on the actual scene's hold count, not an assumed speed-up.

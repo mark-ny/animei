@@ -261,24 +261,28 @@ def profile(scene, cache_mib=0, start=0, step=1, max_frames=120):
     integer(step, "step", 1, 18_000)
     integer(max_frames, "max frames", 1, 18_000)
     cache = make_cache(cache_mib)
+    from .frame_reuse import make_frame_reuse
+    reuse = make_frame_reuse(scene, cache)
     indices = range(start, scene.frames, step)[:max_frames]
     digest = sha256()
     total = 0.
     slowest = 0.
     for index in indices:
         begin = time.monotonic()
-        im = scene.frame(index, patch_cache=cache)
+        im = reuse.frame(index) if reuse is not None else scene.frame(index, patch_cache=cache)
         elapsed = time.monotonic() - begin
         total += elapsed
         slowest = max(slowest, elapsed)
         digest.update(im.tobytes())
-    return dict(sampled_frames=len(indices), first_frame=indices[0],
+    result = dict(sampled_frames=len(indices), first_frame=indices[0],
                 last_frame=indices[-1], frame_step=step, size=list(scene.size),
                 rgba_sha256=digest.hexdigest(), render_seconds=round(total, 4),
                 frames_per_second=round(len(indices) / max(total, 1e-9), 3),
                 worst_frame_ms=round(slowest * 1000, 3),
                 process_peak_rss_mib=peak_rss_mib(),
                 cache=cache.stats() if cache else None)
+    if reuse is not None: result["frame_reuse"] = reuse.stats()
+    return result
 
 
 def probe(path, *, mp4_only=False):
@@ -303,13 +307,17 @@ def _write_all(stream, data):
 
 def _encode(args, scene, cache, stall_timeout=120):
     """One raw frame in flight; kill stalled FFmpeg to release blocked writes."""
+    from .frame_reuse import make_frame_reuse
+    reuse = make_frame_reuse(scene, cache)
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen(args, stdin=subprocess.PIPE, stderr=errors,
                               bufsize=0) as proc:
             pool = ThreadPoolExecutor(max_workers=1)
             try:
                 for n in range(scene.frames):
-                    data = scene.frame(n, patch_cache=cache).convert("RGB").tobytes()
+                    frame = reuse.frame(n) if reuse is not None else scene.frame(n, patch_cache=cache)
+                    data = frame.convert("RGB").tobytes()
+                    del frame
                     job = pool.submit(_write_all, proc.stdin, data)
                     try:
                         job.result(timeout=stall_timeout)
@@ -330,6 +338,7 @@ def _encode(args, scene, cache, stall_timeout=120):
                     proc.kill()
                     proc.wait()
                 pool.shutdown(wait=True)
+    return reuse.stats() if reuse is not None else None
 
 
 AUDIO_RATE = 48_000
@@ -521,7 +530,7 @@ def render(scene, path, cache_mib=0):
                  "-preset", "fast", "-crf", "18", "-threads", "2",
                  "-pix_fmt", "yuv420p", "-movie_timescale", str(AUDIO_RATE),
                  "-movflags", "+faststart", str(tmp)]
-        _encode(args, scene, cache)
+        reuse_stats = _encode(args, scene, cache)
         encoded = time.monotonic()
         decoded, decoded_audio = _verify_mp4(tmp, scene)
         # Recheck a project master identity after encoding and verification.
@@ -531,7 +540,7 @@ def render(scene, path, cache_mib=0):
             fail("audio source changed after validation")
         # Atomic publication after full verification; existing target is never replaced.
         os.link(tmp, path)
-    return dict(output=str(path), frames=scene.frames, fps=scene.fps,
+    result = dict(output=str(path), frames=scene.frames, fps=scene.fps,
                 duration=scene.duration, size=list(scene.size), audio=bool(recording),
                 audio_sample_rate=AUDIO_RATE if recording else None,
                 audio_timeline_samples=audio_samples(scene) if recording else None,
@@ -539,6 +548,8 @@ def render(scene, path, cache_mib=0):
                 seconds=round(time.monotonic() - start, 2), decoded_frames=decoded,
                 encode_seconds=round(encoded - start, 3), cache=cache.stats() if cache else None,
                 process_peak_rss_mib=peak_rss_mib())
+    if reuse_stats is not None: result["frame_reuse"] = reuse_stats
+    return result
 
 
 def _project_shot_report(project):

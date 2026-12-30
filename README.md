@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.30.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.31.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.31: original grounded courier animation and optional exact held-frame reuse
+
+- Original registered adult courier with distinct head/torso/face poses, articulated sleeves and trousers, and a separate grasping hand. The 108-frame example performs an authored step, bend, capsule retrieval and recovery with verified grounded feet and grip continuity. This is a stylized limited-animation example, not a studio-quality artistic guarantee. See `docs/COURIER_PICKUP_ART.md` and `docs/ACTING.md`.
+- Opt into `ANIMEI_FRAME_REUSE=1` to reuse only one exact prior evaluated RGBA result, subject to a fixed 16 MiB frame cap, immutable scene identity and strict state equality. Existing raster cache budget and default behavior are unchanged. Native held frames showed substantial render-work savings; continuously animated scenes may gain nothing and incur overhead. See `docs/PERFORMANCE.md`.
 
 ## Version 0.30: artist keyframe requests, registered asset intake and shot revision
 
