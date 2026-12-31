@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.39.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.40.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.40: refined courier body acting, composed observatory stage and one-command studio delivery
+
+- Refine the original placement and retreat with a shallower crouch, tucked elbows, sustained gaze and three shorter steps while keeping the original registered artwork, camera, capsule seating/release and exact contact checks. Actual native before/after proof shows the intentional change; limited frontal puppet animation remains a limitation. See `docs/COURIER_BALANCED_PLACE.md`.
+- Compose an original layered observatory environment around the existing courier and capsule scene, re-inking the published arch at native scale, adding atmospheric depth, perspective floor, a registered carved plinth and a restrained light response after contact. Source character rig and action are retained. The environment accepts the original and revised registered placement scenes. See `docs/COURIER_OBSERVATORY_STAGE.md`.
+- Select a bounded local project range once to generate a real preview, verified lossless editor package, exact frame/sample cue sheets and optionally a complete referenced-source backup for restoration and independent verification. No GUI or editor-specific import claim. See `docs/STUDIO_DELIVERY.md`.
 
 ## Version 0.39: authored set-down action, registered cel lighting and portable editor cue sheets
 
