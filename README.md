@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.42.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.43.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.43: registered cel revisions, original reaction portrait and longer render verification
+
+- Edit explicit integer-frame holds in one existing registered cel layer of an articulated scene without replacing the rig, camera or unrelated tracks. Plans fingerprint the contained source and preserve untouched frames. See `docs/HELD_CEL_EDIT.md`.
+- A distinct original native four-second courier reaction portrait uses artist-authored head, gaze, blink and restrained silent facial states with separate editable registered key-pose artwork. This is stylized animation, not automatic anatomy or speech. See `docs/COURIER_REACTION_PORTRAIT.md`.
+- Complete decoded render comparison supports bounded sequences up to 360 frames, 15 seconds and 768 million native pixels. The tested four-shot 238-frame original dialogue sequence matched every decoded RGB frame and PCM sample across two renderer configurations; no universal speed or memory guarantee. See `docs/RENDER_EQUIVALENCE.md`.
 
 ## Version 0.42: authored hand-release in-betweens and complete render equivalence
 

@@ -20,9 +20,9 @@ from .rendering import verify_project_mp4, probe, _stream_times
 from .shot_replace import _project_snapshot, _transfer_files
 
 FORMAT='animei-render-equivalence-1'
-MAX_FRAMES=180
+MAX_FRAMES=360
 MAX_SECONDS=15
-MAX_PIXELS=300_000_000
+MAX_PIXELS=768_000_000
 MAX_MP4_BYTES=128*1024*1024
 DECODE_TIMEOUT=180
 IO_TIMEOUT=60
@@ -31,7 +31,7 @@ IO_TIMEOUT=60
 def _bounds(project):
     if (project.frames>min(MAX_FRAMES,MAX_SECONDS*project.fps) or
         project.width*project.height*project.frames>MAX_PIXELS):
-        fail('full comparison exceeds 180 frames, 15 seconds or 300 million native pixels')
+        fail('full comparison exceeds 360 frames, 15 seconds or 768 million native pixels')
 
 
 def _direct_movie(path):

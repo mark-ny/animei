@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +16,21 @@ from PIL import Image
 from anime_engine import render_equivalence as eq
 from anime_engine.audio_mixer import sample_at
 from anime_engine.rendering import render_project
+
+
+class RenderEquivalenceBoundsTests(unittest.TestCase):
+    def test_native_story_and_exact_inclusive_caps(self):
+        for frames,fps,width,height in ((238,24,1080,1920), (360,24,1080,1920),
+                                        (150,10,100,100), (300,24,1600,1600)):
+            with self.subTest(frames=frames,fps=fps,width=width,height=height):
+                eq._bounds(SimpleNamespace(frames=frames,fps=fps,width=width,height=height))
+
+    def test_each_cap_rejects_without_decoder(self):
+        for frames,fps,width,height in ((361,30,32,32), (151,10,32,32),
+                                        (300,24,1600,1601)):
+            with self.subTest(frames=frames,fps=fps,width=width,height=height):
+                with self.assertRaisesRegex(ValueError,'360 frames, 15 seconds or 768 million'):
+                    eq._bounds(SimpleNamespace(frames=frames,fps=fps,width=width,height=height))
 
 
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg required')
@@ -101,7 +117,7 @@ class RenderEquivalenceTests(unittest.TestCase):
         link=self.root/'link.mp4';link.symlink_to(b)
         with self.assertRaises(ValueError):eq.compare(self.project,a,link,bad)
         with patch.object(eq,'MAX_PIXELS',1):
-            with self.assertRaisesRegex(ValueError,'300 million'):eq.compare(self.project,a,b,bad)
+            with self.assertRaisesRegex(ValueError,'768 million'):eq.compare(self.project,a,b,bad)
         with patch.object(eq,'MAX_MP4_BYTES',1):
             with self.assertRaisesRegex(ValueError,'byte cap'):eq.compare(self.project,a,b,bad)
         original=eq._transfer_files
