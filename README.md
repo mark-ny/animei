@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.38.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.39.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.39: authored set-down action, registered cel lighting and portable editor cue sheets
+
+- A new five-second native courier action places the capsule on a ledge, opens the grip and retreats with individually grounded feet. The authored trajectories, artwork, keyed pose exposures and explicit contact checks remain editable. This is a stylized limited-animation proof, not physical simulation or studio-quality certification. See `docs/COURIER_PLACE_RELEASE.md`.
+- Apply explicit artist-defined shadow, key and rim masks to registered color layers while preserving original ink and exact source alpha. Edit hidden source masks in OpenRaster and explicitly re-bake the visible result. The example uses new original observatory artwork in two light treatments; not automatic or live relighting. See `docs/CEL_LIGHT.md`.
+- Package a verified native lossless MOV with portable JSON/CSV cue sheets for shot trims, rational dissolve contributions and frame/sample boundaries. The baked media and cue sheets can be relocated and independently reverified with the source project. This is documented local interchange, not a tested editor-specific project format. See `docs/EDITOR_HANDOFF.md`.
 
 ## Version 0.38: local speech takes, editable ink-and-fill and editor-ready lossless masters
 
