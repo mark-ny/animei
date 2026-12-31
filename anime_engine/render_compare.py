@@ -24,8 +24,7 @@ from .shot_replace import _project_snapshot, _transfer_files
 from .timeline import Project
 
 FORMAT='animei-render-compare-1'
-FLAG_NAMES=('ANIMEI_AFFINE_WINDOW','ANIMEI_CACHE_SCAN_RESISTANT',
-            'ANIMEI_MESH_TEXTURE_WINDOW','ANIMEI_FRAME_REUSE')
+from .render_config import FLAGS as FLAG_NAMES
 # (use configured cache budget, affine crop, source retention, mesh window, held-frame reuse)
 PRESETS={
     'legacy-cache':(1,0,0,0,0),
@@ -45,7 +44,8 @@ def _config(name,cache_mib):
     if name not in PRESETS:fail('unknown fixed render comparison preset')
     use,*flags=PRESETS[name]
     return {'name':name,'cache_mib':cache_mib if use else 0,
-            'flags':dict(zip(FLAG_NAMES,map(str,flags),strict=True))}
+            'flags':{**dict.fromkeys(FLAG_NAMES,'0'),
+                     **dict(zip(FLAG_NAMES[:4],map(str,flags),strict=True))}}
 
 
 def _ranges(project,ranges):
@@ -159,7 +159,7 @@ def compare(source,target,*,ranges,presets=('guarded-window','uncached-window-me
                 'notes':['Native RGBA sample render and hash, not video encode or audio benchmark.',
                          'RSS is current worker Python process peak during validation/render; not encoder or aggregate host memory.',
                          'Use actual ranges of your project, compare repeated work counters and timings; no automatic preset selection, hardware or full-project speed guarantee.',
-                         'Each worker explicitly sets only the four existing optimization flags. Parent process and renderer defaults are unchanged.']}
+                         'Each worker explicitly sets all eight renderer optimization flags; unselected options are off. Parent process and renderer defaults are unchanged.']}
         result['sha256']=_digest(result)
         if len(_canonical(result))>MAX_RECORD_BYTES:fail('comparison receipt exceeds byte cap')
         _transfer_files(src.parent,files,expected=files)

@@ -22,11 +22,11 @@ from PIL import Image
 from .audio_edit import _revision
 from .core import fail,integer
 from .png_sequence import (_canonical_existing,_new_directory,_write_png,_decoded_png,_rgba_hash,
-                           MAX_PIXELS,MAX_FRAMES,MAX_BYTES)
+                           MAX_FRAMES)
 from .preview import PreviewRange
 from .project_bundle import _rename_noreplace,_open_contained
 from .project_history import _canonical,_digest,MAX_RECORD_BYTES
-from .render_diagnostic import FLAGS
+from .render_config import environment_flags
 from .rendering import make_cache,render
 from .shot_replace import _project_snapshot,_read,_transfer_files
 
@@ -37,6 +37,10 @@ LOCK='job.lock'
 PNG='pixels.png'
 RECORD='record.json'
 MAX_FRAME_BYTES=32*1024*1024
+# 300 native vertical HD frames = 622,080,000 pixels. The default disk
+# cap remains 256 MiB; larger explicitly requested jobs are bounded.
+MAX_JOB_PIXELS=650_000_000
+MAX_JOB_BYTES=1024*1024*1024
 MAX_RECEIPT_BYTES=32*1024
 MAX_EXPORT_BYTES=128*1024*1024
 NAME=re.compile(r'frame_(\d{6})\Z')
@@ -108,17 +112,16 @@ def _context():
         modules[path.name]=hashlib.sha256(path.read_bytes()).hexdigest()
     try:numpy=importlib.metadata.version('numpy')
     except importlib.metadata.PackageNotFoundError:numpy=None
-    flags={k:os.environ.get(k,'0') for k in FLAGS}
-    if any(v not in ('0','1') for v in flags.values()):fail('invalid engine rendering flag; expected 0 or 1')
+    flags=environment_flags()
     return {'engine_sha256':_digest(modules),'python':sys.version,'pillow':PIL.__version__,
             'numpy_distribution':numpy,'machine':platform.machine(),'system':platform.system(),
             'byteorder':sys.byteorder,'flags':flags}
 
 
 def _header(src,files,view,cache_mib,max_mib):
-    integer(cache_mib,'cache MiB',0,128);integer(max_mib,'job MiB budget',1,MAX_BYTES//1024**2)
-    if view.frames>MAX_FRAMES or view.frames*view.source_project.width*view.source_project.height>MAX_PIXELS:
-        fail('frame job exceeds 300 frames or 256 million native evaluated pixels')
+    integer(cache_mib,'cache MiB',0,128);integer(max_mib,'job MiB budget',1,MAX_JOB_BYTES//1024**2)
+    if view.frames>MAX_FRAMES or view.frames*view.source_project.width*view.source_project.height>MAX_JOB_PIXELS:
+        fail('frame job exceeds 300 frames or 650 million native evaluated pixels')
     value={'format':FORMAT,'source':{'manifest':src.name,'files':files,
                                      'revision':_revision(view.source_project,files,src.name)},
            'context':_context(),'range':[view.start,view.end],'divisor':view.divisor,
@@ -249,7 +252,7 @@ def _open_current(source,root,work):
     a,b=stored['range']
     src,_,files,project,_,_=_project_snapshot(source,work/'source')
     view=PreviewRange(project,a,b,stored['divisor'])
-    maximum=integer(stored['job_max_bytes'],'job byte budget',1024**2,MAX_BYTES)
+    maximum=integer(stored['job_max_bytes'],'job byte budget',1024**2,MAX_JOB_BYTES)
     if maximum%(1024**2):fail('invalid frame job disk budget')
     header=_header(src,files,view,stored['cache_mib'],maximum//1024**2)
     if stored!=header:fail('stale frame job source, range or engine context; create a new job')

@@ -10,6 +10,7 @@ from unittest.mock import patch
 from PIL import Image,ImageDraw
 
 from anime_engine import render_compare
+from anime_engine.render_config import FLAGS
 from anime_engine.timeline import Project
 
 
@@ -29,11 +30,12 @@ class RenderCompareTests(unittest.TestCase):
 
     def test_actual_fresh_workers_exact_frame_mapping_alternating_and_flags(self):
         target=self.root/'comparison.json'
-        with patch.dict(os.environ,{'ANIMEI_FRAME_REUSE':'1','ANIMEI_AFFINE_WINDOW':'1'}):
+        with patch.dict(os.environ,dict.fromkeys(FLAGS,'1')):
             r=render_compare.compare(self.project,target,ranges=[[0,2],[4,7]],cache_mib=2,repeats=2,
                                      presets=['guarded-window','guarded-window-mesh-hold','uncached-window-mesh'])
             self.assertEqual(os.environ['ANIMEI_FRAME_REUSE'],'1')
             self.assertEqual(os.environ['ANIMEI_AFFINE_WINDOW'],'1')
+            self.assertTrue(all(os.environ[f]=='1' for f in FLAGS))
         names=[r['configuration']['name'] for r in r['runs']]
         self.assertEqual(names,['legacy-cache','guarded-window','guarded-window-mesh-hold','uncached-window-mesh',
                                 'uncached-window-mesh','guarded-window-mesh-hold','guarded-window','legacy-cache'])
@@ -43,6 +45,8 @@ class RenderCompareTests(unittest.TestCase):
         import hashlib
         expected=[{'project_frame':f,'sha256':hashlib.sha256(project.frame(f).tobytes()).hexdigest()} for f in r['selected_frames']]
         for row in r['runs']:
+            self.assertEqual(set(row['configuration']['flags']),set(FLAGS))
+            self.assertTrue(all(row['configuration']['flags'][f]=='0' for f in FLAGS[4:]))
             self.assertEqual(row['frames'],expected)
             self.assertEqual(row['rgba_sha256'],r['rgba_sha256'])
             self.assertGreaterEqual(row['render_and_hash_cpu_seconds'],0)

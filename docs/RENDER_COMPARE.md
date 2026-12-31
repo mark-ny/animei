@@ -10,7 +10,7 @@ python -m anime_engine.render_compare project.json \
   --out render-comparison.json
 ```
 
-Choose representative **half-open absolute project frame ranges** covering different motion/light/mesh phases, ordered and nonoverlapping. The tool snapshots one exact validated project closure, renders and hashes actual native RGBA for every selected frame, and compares all candidates with an implicit legacy-cache baseline. Each candidate runs in its own fresh Python subprocess with exactly specified existing optimization flags. Repeat 2 alternates candidate order for the second round. Any frame/hash mismatch, timeout, insufficient bounds or stale source fails closed without publishing the result. No media is exported, no source changes, and no default setting is changed.
+Choose representative **half-open absolute project frame ranges** covering different motion/light/mesh phases, ordered and nonoverlapping. The tool snapshots one exact validated project closure, renders and hashes actual native RGBA for every selected frame, and compares all candidates with an implicit legacy-cache baseline. Each candidate runs in its own fresh Python subprocess with exactly specified existing optimization flags. All eight known flags are explicitly recorded and applied in each child; options not selected by the fixed preset are disabled even if inherited from the parent shell. In particular compact-assets, vector-dissolve, mesh-raster-tiles and opaque-affine are off in these six original presets; use the normal diagnostic CLI for experiments with other explicit configurations. The parent environment is unchanged. Repeat 2 alternates candidate order for the second round. Any frame/hash mismatch, timeout, insufficient bounds or stale source fails closed without publishing the result. No media is exported, no source changes, and no default setting is changed.
 
 The available presets are fixed combinations of existing renderer features:
 
@@ -32,7 +32,7 @@ python -m anime_engine.preview render project.json \
   --start 64 --end 68 --divisor 1 --cache-mib 64 --out checked-preview.mp4
 ```
 
-To choose no cache plus the two windows, use `--cache-mib 0`, `ANIMEI_CACHE_SCAN_RESISTANT=0`, `ANIMEI_AFFINE_WINDOW=1`, `ANIMEI_MESH_TEXTURE_WINDOW=1`, `ANIMEI_FRAME_REUSE=0`. These are workload tests, not automatic settings.
+To choose no cache plus the two windows, use `--cache-mib 0`, `ANIMEI_CACHE_SCAN_RESISTANT=0`, `ANIMEI_AFFINE_WINDOW=1`, `ANIMEI_MESH_TEXTURE_WINDOW=1`, `ANIMEI_FRAME_REUSE=0`. For manual reproduction of these presets, also set `ANIMEI_COMPACT_RENDER_ASSETS=0`, `ANIMEI_VECTOR_DISSOLVE=0`, `ANIMEI_MESH_RASTER_TILES=0` and `ANIMEI_OPAQUE_AFFINE_RGB=0` explicitly if they are enabled in your shell. These are workload tests, not automatic settings.
 
 The fresh JSON comparison report contains actual source revision/hash closure, selected absolute frame indices, each frame's native RGBA SHA-256 and aggregate digest (all presets and repeats must match), measured validation/setup wall and CPU time, render+hash wall and CPU time, Python process peak RSS, exact cache admission/eviction/source conversion counters, held-frame reuse counters and separate sample medians. A source identity is not proof of artistic quality or permission to share the referenced files. The tool does not include actual source media. It is an advisory profiling report, not a hardware benchmark or automatic selection mechanism. Every child is local and uses fixed engine-owned arguments; no network or editor execution.
 

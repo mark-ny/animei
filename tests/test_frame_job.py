@@ -16,6 +16,7 @@ import wave
 from PIL import Image,ImageDraw
 
 from anime_engine import frame_job
+from anime_engine.render_config import FLAGS,environment_flags
 from anime_engine.frame_job import start,resume,verify,export
 from anime_engine.preview import PreviewRange,render_preview,verify_preview
 from anime_engine.timeline import Project
@@ -140,6 +141,54 @@ class FrameJobTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'stale frame job'):resume(self.project,self.job)
         shutil.rmtree(self.job/'frame_000001')
         with self.assertRaisesRegex(ValueError,'missing middle'):resume(self.project,self.job)
+
+    def test_complete_renderer_context_stale_for_each_flag(self):
+        self.begin(1)
+        header=json.loads((self.job/'job.json').read_text())
+        expected={'ANIMEI_AFFINE_WINDOW','ANIMEI_CACHE_SCAN_RESISTANT',
+                  'ANIMEI_MESH_TEXTURE_WINDOW','ANIMEI_FRAME_REUSE',
+                  'ANIMEI_COMPACT_RENDER_ASSETS','ANIMEI_VECTOR_DISSOLVE',
+                  'ANIMEI_MESH_RASTER_TILES','ANIMEI_OPAQUE_AFFINE_RGB'}
+        self.assertEqual(set(FLAGS),expected)
+        self.assertEqual(header['context']['flags'],environment_flags())
+        old=(self.job/'frame_000000/record.json').read_bytes()
+        for flag in FLAGS:
+            with self.subTest(flag=flag),patch.dict(os.environ,{flag:'1' if header['context']['flags'][flag]=='0' else '0'}):
+                with self.assertRaisesRegex(ValueError,'stale frame job'):
+                    resume(self.project,self.job,max_new=1)
+                self.assertFalse((self.job/'frame_000001').exists())
+        self.assertEqual((self.job/'frame_000000/record.json').read_bytes(),old)
+        with patch.dict(os.environ,{'ANIMEI_OPAQUE_AFFINE_RGB':'invalid'}):
+            with self.assertRaisesRegex(ValueError,'ANIMEI_OPAQUE_AFFINE_RGB must be 0 or 1'):
+                environment_flags()
+
+    def test_native_long_job_bounds_and_explicit_disk_budget(self):
+        # Actual native composition with a modest fixture. Only one frame
+        # prepared in suite; long full encoded proof is documented separately.
+        scene={'version':1,'canvas':{'width':1080,'height':1920,'fps':24,
+                                     'duration':12.5,'background':'#384557'},
+               'layers':[{'id':'art','asset':'art.png',
+                          'transform':{'x':500,'y':900}}]}
+        p=self.root/'native-scene.json';p.write_text(json.dumps(scene))
+        project=self.root/'native-project.json'
+        project.write_text(json.dumps({'version':1,'canvas':{'width':1080,'height':1920,'fps':24},
+                                       'shots':[{'id':'scene','scene':p.name,'start':0,'end':300}]}))
+        # 300 x 1080 x 1920 > old 256M native evaluated pixel cap.
+        self.assertEqual(300*1080*1920,622080000)
+        r=start(project,self.job,start_frame=0,end_frame=300,divisor=1,max_new=1,max_mib=1024)
+        self.assertEqual((r['frames'],r['size'],r['job_max_bytes'],r['verified_frames']),
+                         (300,[1080,1920],1024**3,1))
+        self.assertFalse(r['complete'])
+        self.assertEqual(verify(project,self.job)['verified_frames'],1)
+        with self.assertRaisesRegex(ValueError,'job MiB budget'):
+            start(project,self.root/'bad',start_frame=0,end_frame=300,divisor=1,max_mib=1025,max_new=1)
+        self.assertFalse((self.root/'bad').exists())
+        # Native evaluated cap still counts original source dimensions even
+        # with preview downsampling; patch cap only to exercise boundary.
+        with patch.object(frame_job,'MAX_JOB_PIXELS',622079999):
+            with self.assertRaisesRegex(ValueError,'650 million'):
+                start(project,self.root/'bad',start_frame=0,end_frame=300,divisor=4,max_new=1)
+        self.assertFalse((self.root/'bad').exists())
 
     def test_symlinks_extras_and_forged_receipt_recompute(self):
         self.begin(1)

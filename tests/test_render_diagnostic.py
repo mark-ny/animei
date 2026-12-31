@@ -15,6 +15,7 @@ import wave
 from PIL import Image, ImageDraw
 
 from anime_engine.project_history import _digest
+from anime_engine.render_config import FLAGS
 from anime_engine.preview import render_preview, verify_preview
 from anime_engine.render_diagnostic import diagnostic, _monitor, _stat_values
 
@@ -94,7 +95,9 @@ class DiagnosticTests(unittest.TestCase):
         self.project.write_text(json.dumps(self.doc))
 
     def test_actual_render_decode_and_observed_accounting(self):
-        res=diagnostic(self.project,self.root/'review',start=2,end=7,divisor=2,timeout=30)
+        with patch.dict(os.environ,dict.fromkeys(FLAGS,'1')):
+            res=diagnostic(self.project,self.root/'review',start=2,end=7,divisor=2,timeout=30)
+        self.assertEqual(res['engine_flags'],dict.fromkeys(FLAGS,'1'))
         self.assertEqual(res['status'],'verified')
         observed=res['observed']
         self.assertGreater(observed['sample_count'],0)

@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.47.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.48.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.48: original profile performance, offline artist workspace and longer resumable rendering
+
+- An original side-on portrait cut-in with separately authored face contours, linked expressions and warm reflected light replaces 24 frames of the frontal finale, preserving the original surrounding cuts and timing. See `docs/COURIER_BEACON_PROFILE.md`.
+- Select held drawings and exact project time in a source-bound local artist workspace; prepare editable ORA passes and compare the actual before/after native project frames before separately approving the revision. See `docs/ARTIST_WORKSPACE.md`.
+- Prepare up to 300 native vertical HD frames with an explicit bounded checkpoint budget, and bind all eight renderer options to resume verification and profiling. No default rendering arithmetic changes. See `docs/FRAME_JOB.md`.
 
 ## Version 0.47: expressive planted reaction, timeline-native artist passes and optional opaque affine rendering
 

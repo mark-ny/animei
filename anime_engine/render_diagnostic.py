@@ -27,8 +27,7 @@ MAX_RESULT_BYTES = 2 * 1024 * 1024
 MAX_SAMPLES = 3000
 MAX_PROC_ENTRIES = 32768
 SAMPLE_INTERVAL = 0.2
-FLAGS = ('ANIMEI_FRAME_REUSE', 'ANIMEI_AFFINE_WINDOW',
-         'ANIMEI_MESH_TEXTURE_WINDOW', 'ANIMEI_CACHE_SCAN_RESISTANT')
+from .render_config import FLAGS, environment_flags
 
 
 def _stat_values(raw):
@@ -219,12 +218,12 @@ def diagnostic(source,target,*,start,end,divisor=2,cache_mib=0,timeout=120,max_s
         integer(max_sampled_mib,'sampled RSS advisory limit MiB',1,32768)
     rss_limit=None if max_sampled_mib is None else max_sampled_mib*1024**2
     source=_direct_json(source);target=_target(target,folder=True)
-    flags={name:os.environ.get(name,'0') for name in FLAGS}
+    flags=environment_flags()
     with tempfile.TemporaryDirectory(dir=target.parent,prefix='.render-diagnostic-') as td:
         temp=Path(td);stage=temp/'artifact';stage.mkdir(mode=0o700)
         # Only this known interpreter and engine function, never an executable,
         # command or Python source read from the user's project.
-        env=os.environ.copy()
+        env={**os.environ,**flags}
         env['PYTHONPATH']=str(Path(__file__).resolve().parent.parent)
         command=[sys.executable,'-c',
                  'import sys;from anime_engine.render_diagnostic import _worker;_worker(sys.argv[1],sys.argv[2],*map(int,sys.argv[3:]))',
