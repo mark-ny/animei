@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.44.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.45.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.45: motivated reaction cutaway, coordinated cel authoring and faster dissolves
+
+- An alternate original native 10.25-second courier story gives the reaction an explicit eye-line cutaway and editable reflected light on the return shot; original held artwork and body timing remain registered. See `docs/COURIER_SIGNAL_CUTAWAY.md`.
+- Prepare 2–4 coordinated registered artist drawings for one held interval, review actual native scene context, then apply all accepted cels atomically without overwriting original artwork or unrelated tracks. See `docs/CEL_BATCH.md`.
+- Optional bounded integer vectorization of premultiplied dissolves preserves exact RGBA arithmetic; a native 36-frame project rendered with identical video and PCM, approximately 33% sooner in the measured benchmark. Default unchanged; results vary with workload, no memory-reduction guarantee. See `docs/VECTOR_DISSOLVE.md`.
 
 ## Version 0.44: continuous original acting, new cel authoring and compact render assets
 

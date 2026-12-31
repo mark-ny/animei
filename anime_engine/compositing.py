@@ -3,12 +3,41 @@ from __future__ import annotations
 
 from fractions import Fraction
 from functools import lru_cache
+import os
 from PIL import Image
 
 from .core import fail
 
 # Keep scratch buffers independent of project frame count or full canvas size.
 ROWS = 64
+
+
+def _dissolve_numpy(a, b, n, d, np):
+    """Exact bounded integer block; no floating point or changed rounding."""
+    a=np.frombuffer(a,dtype=np.uint8).reshape(-1,4)
+    b=np.frombuffer(b,dtype=np.uint8).reshape(-1,4)
+    m=d-n
+    if np.all(a[:,3] == 255) and np.all(b[:,3] == 255):
+        # Denominator <=121; weighted straight RGB <=30855 fits uint16.
+        # Cancelling the common opaque coverage preserves scalar half-up ties.
+        out=np.full(a.shape,255,dtype=np.uint8)
+        out[:,:3]=(a[:,:3].astype(np.uint16)*m +
+                   b[:,:3].astype(np.uint16)*n + d//2)//d
+        return out.tobytes()
+    aa=a[:,3:4].astype(np.uint32)*m
+    ba=b[:,3:4].astype(np.uint32)*n
+    alpha=aa+ba
+    quant=(alpha+d//2)//d
+    # Weighted channel sums <=255*255*121; exact unassociation performed
+    # using weighted alpha, independently of quantized coverage. A divisor
+    # of one is used only for mathematically transparent black output.
+    rgb=(a[:,:3].astype(np.uint32)*aa + b[:,:3].astype(np.uint32)*ba +
+         alpha//2)//np.maximum(alpha,1)
+    out=np.empty(a.shape,dtype=np.uint8)
+    out[:,:3]=rgb
+    out[:,3]=quant[:,0]
+    out[quant[:,0]==0]=0
+    return out.tobytes()
 
 
 def premultiplied_dissolve(first, second, weight):
@@ -28,11 +57,19 @@ def premultiplied_dissolve(first, second, weight):
         fail("premultiplied dissolve exceeds rational weight budget")
     m = d - n
     w, h = first.size
+    vector=os.environ.get("ANIMEI_VECTOR_DISSOLVE","0")
+    if vector not in ("0","1"):
+        fail("ANIMEI_VECTOR_DISSOLVE must be 0 or 1")
+    np=_numpy_module() if vector == "1" and 0 < w <= VECTOR_BLOCK_PIXELS and h > 0 else None
+    rows=ROWS if np is None else min(ROWS,max(1,VECTOR_BLOCK_PIXELS//w))
     result = Image.new("RGBA",(w,h))
-    for top in range(0,h,ROWS):
-        bottom = min(top+ROWS,h)
+    for top in range(0,h,rows):
+        bottom = min(top+rows,h)
         a = first.crop((0,top,w,bottom)).tobytes()
         b = second.crop((0,top,w,bottom)).tobytes()
+        if np is not None:
+            result.paste(Image.frombytes("RGBA",(w,bottom-top),_dissolve_numpy(a,b,n,d,np)),(0,top))
+            continue
         out = bytearray(len(a))
         for i in range(0,len(a),4):
             aa = a[i+3]*m
@@ -69,8 +106,8 @@ VECTOR_BLOCK_PIXELS = 65_536
 
 @lru_cache(maxsize=1)
 def _numpy_module():
-    # Import only for an actual nonnormal blend. Scenes using ordinary
-    # alpha-over do not acquire the optional numerical dependency.
+    # Import only for an actual nonnormal blend or explicitly enabled vector
+    # dissolve. Ordinary alpha-over does not acquire the optional dependency.
     try:
         import numpy
     except ImportError:
