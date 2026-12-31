@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.35.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.36.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.36: registered character continuity and offline timeline control
+
+- Re-ink the original retrieval head and facial banks to align the courier’s identity with his existing close-up. An authored matching edit coordinates the initial gaze, head tilt and prop axis across the first cut while maintaining grip and original dialogue timing. Real native before/after comparisons demonstrate improvement but retain some pose differences; not an automatic anatomical or studio-quality guarantee. See `docs/COURIER_IDENTITY_REINK.md` and `docs/ACTING.md`.
+- Generate a local, self-contained HTML request builder for the existing guarded timeline editor. Propose trims, reorder shots, choose dissolve modes and review anchors, inspect exact structural contributor mapping and acknowledge possible audio desynchronization. The page downloads inert JSON, never changes source files or applies edits automatically. Actual trusted generated event tests pass in a simulated DOM; real browser acceptance is pending. See `docs/TIMELINE_EDITOR.md`.
 
 ## Version 0.35: original multi-shot signal story and guarded timeline edits
 

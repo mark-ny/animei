@@ -1597,3 +1597,42 @@ transport. The retrieval-to-portrait angle change uses separate drawings,
 not a verified exact same-view geometry match. As always the synthetic
 recording and stylized cel motion are a technical production proof rather
 than a human voice or finished theatrical animation.
+
+### Matched wide-to-portrait courier cut
+
+The revised first cut retains the verified 238-frame project manifest,
+original speech and exact PCM mix. It uses newly authored full wide head
+and face banks with the established portrait's registered vector geometry,
+rather than resizing raster artwork. The wide inspect blink now resolves
+before the cut (source frames 96–98); the portrait opens on its existing
+downward gaze/concern drawing rather than a conflicting neutral gaze.
+All portrait drawing choices after frame 4 and every mouth exposure remain
+exact. A small authored late wrist roll (source frames 95–103) aligns the
+visible grip-to-capsule axis, deriving the independent capsule transform from
+the original wrist trajectory and exact held pin. The head tilt is similarly
+settled to the next portrait. A restrained 18° opening portrait wrist
+counter-roll naturally relaxes to the original transform by source frame 12,
+before speech; the suspended capsule counter-rotates about the held pin,
+retaining its matched body axis. Earlier transforms and all unaffected
+controls remain exact; the edited source proof checks joints/held grip,
+unchanged matrix tracks and the original audio mix hash.
+
+```sh
+PYTHONPATH=. python examples/courier_matched_story_demo.py \
+  /path/to/verified-signal-story/project.json \
+  /path/to/matched-wide-art /path/to/new-proof
+python -m anime_engine render-project /path/to/new-proof/project.json \
+  --out /path/to/new-proof/story.mp4 --cache-mib 0
+python -m anime_engine verify-project /path/to/new-proof/project.json \
+  /path/to/new-proof/story.mp4
+```
+
+The artist's named visible head landmarks come from the original portrait
+path registration and must have actual solid source ink in both source
+drawings. The shot-match fit validates that head registration only; it
+does not imply exact whole-body or hand geometry across differently drawn
+perspectives. In particular the wrist-to-grip direction and hand silhouette
+remain different in the two drawings even after the opening counter-roll. A mechanically exact grip within each
+shot and a matched prop axis do not establish continuous 3D hand motion
+across the cut. No new speech, recognition, music or simulated motion
+generation is involved.
