@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.37.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.38.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.38: local speech takes, editable ink-and-fill and editor-ready lossless masters
+
+- Prepare an explicitly selected frame-aligned local WAV and an existing single registered A–H/X mouth bank on a silent shot. Use the pinned local Rhubarb recognizer, inspect the real waveform and held mouth cels, then apply explicit artist-reviewed corrections to a new project copy with the original PCM preserved. No recorded human-speech validation or automatic multi-pose lip-sync claim. See `docs/SPEECH_TAKE.md`.
+- Fill explicitly seeded, bounded connected ink regions using an editable palette and optional artist-authored silhouette matte, retaining source ink, per-region masks and OpenRaster layers. Recolor without changing alpha or registered region geometry; reject leaks and stale inputs. See `docs/INK_FILL.md`.
+- Export short native RGB or genuine RGBA ranges to a lossless QuickTime Animation MOV with exact normalized PCM, verified pixel/sample bytes and rational frame clock. Default MP4 unchanged; editor import support is not verified. See `docs/LOSSLESS_MASTER.md`.
 
 ## Version 0.37: clean-room story rebuild, multi-pose artwork handoff and resumable rendering
 
