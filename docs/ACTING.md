@@ -1560,3 +1560,40 @@ reject mismatched banks and unverified/speaking intermediate exposure. The
 camera has a continuous slow push; the single-shot project never cuts or
 crossfades. This is limited cel animation with discrete hand-authored
 drawings, not optical/3D head rotation or an automatic full-motion system.
+
+### Courier signal story: retrieval, spoken decision, matched insert and route payoff
+
+This four-shot edit combines exact previously verified original source scenes
+and an independently inked capsule/hand close view and wall signal environment.
+The retrieval trim is frames 8–103 (96 frames), the single-shot portrait dialogue
+trim is 0–93 (94 frames), then 24 frames of capsule insert and 24 frames of
+world reveal: 238 frames at 24fps (9.9167 seconds). The exact prior original
+synthetic FLITE diagnostic and real pinned Rhubarb cue file are retained; the
+original mouth/turn exposures are not retimed or re-generated.
+
+```sh
+PYTHONPATH=. python examples/courier_signal_story_demo.py \
+  /path/to/refined-retrieval/courier-scene.json \
+  /path/to/continuous-dialogue/turn-scene.json \
+  /path/to/independently-inked-signal-fixture /path/to/new-proof
+python -m anime_engine render-project /path/to/new-proof/project.json \
+  --out /path/to/new-proof/story.mp4 --cache-mib 0
+python -m anime_engine verify-project /path/to/new-proof/project.json \
+  /path/to/new-proof/story.mp4
+```
+
+The local source SHA checks refuse changed retrieval/dialogue revisions and
+changed source audio/cues. The project uses an explicit audio clip trimmed
+0–94 at timeline frame 96, gain 1, no fade; the mixer proof compares every
+source PCM sample duplicated to stereo and all leading/trailing zero samples.
+The following capsule insert uses the next source trajectory frames 94–117:
+its independently authored close view shares a 3× registration with the
+portrait's exact four rigid landmarks. Applied transforms preserve those
+landmarks and the incoming continuous grip, and shot-match reports fitted
+screen-space residuals. Artist-authored separate illumination on the prop
+and distant route glyph makes the reaction readable. The wall payoff is a
+motivated scene cut, not a claim of 3D scene reconstruction or simulated light
+transport. The retrieval-to-portrait angle change uses separate drawings,
+not a verified exact same-view geometry match. As always the synthetic
+recording and stylized cel motion are a technical production proof rather
+than a human voice or finished theatrical animation.

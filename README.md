@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.34.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.35.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.35: original multi-shot signal story and guarded timeline edits
+
+- Compose an original four-shot narrative: retrieve the capsule, speak the existing sample-aligned diagnostic line, match into a detailed newly inked insert, and illuminate the matching stone arch and route. Explicit grips and cut-landmark registration are checked, and the original speech is preserved through a positioned PCM clip. This is a stylized limited-animation workflow example, not a claim of studio-quality art. See `docs/COURIER_SIGNAL_INSERT.md` and `docs/ACTING.md`.
+- Plan explicit changes to existing shot trims, order and dissolves, inspect actual native before/after frames with exact contributor mapping, then apply to an independent project copy. Audio remains timeline-relative and changes that can affect sync require explicit acknowledgement; invalid clip overflow is refused. See `docs/TIMELINE_EDIT.md`.
 
 ## Version 0.34: continuous registered head turn and guarded audio edits
 
