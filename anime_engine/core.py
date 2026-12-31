@@ -128,7 +128,9 @@ class MouthCues:
         return self.cues[i][2] if i>=0 and t<self.cues[i][1] else "X"
 
 class Scene:
-    def __init__(self,path):
+    def __init__(self,path,*,_render_compact=False):
+        if type(_render_compact) is not bool:fail("render compact mode must be boolean")
+        self._render_compact=_render_compact
         self.path=Path(path).resolve();self.root=self.path.parent;d=read_json(self.path)
         if not isinstance(d,dict) or d.get("version")!=1: fail("scene version must be 1")
         c=d["canvas"]
@@ -142,6 +144,8 @@ class Scene:
         self.size=(self.width,self.height);self.background=rgba(c.get("background","#10131c"))
         self.camera=Track(d.get("camera",{}).get("transform"), d.get("camera",{}).get("keyframes"), self.duration)
         self.assets={};self.bboxes={};self.total_pixels=0
+        self._original_sizes={};self._mesh_asset_paths=set()
+        self._retained_pixels=0;self._compact_assets=0
         affine_mode=os.environ.get("ANIMEI_AFFINE_WINDOW","0")
         if affine_mode not in ("0","1"):fail("ANIMEI_AFFINE_WINDOW must be 0 or 1")
         self._affine_window=affine_mode=="1"
@@ -149,6 +153,13 @@ class Scene:
         self.layers=[];self.ids={}
         layers=d.get("layers",[])
         if not isinstance(layers,list) or not 1<=len(layers)<=100: fail("scene requires 1-100 layers")
+        if self._render_compact:
+            # Mesh geometry/texture sampling uses the actual original image
+            # dimensions and nonzero hidden RGB may matter to that path.
+            # Resolve all mesh sources before any affine alias is loaded.
+            self._mesh_asset_paths={local_file(self.root,entry["asset"])
+                                    for entry in layers if isinstance(entry,dict)
+                                    and "mesh" in entry and "asset" in entry}
         for j,entry in enumerate(layers):
             ident=entry.get("id")
             if not isinstance(ident,str) or not ident or ident in self.ids: fail("invalid/duplicate layer id")
@@ -161,7 +172,7 @@ class Scene:
             if "mouths" in entry:
                 if set(entry["mouths"]) != SHAPES: fail("mouth rig needs A-H and X artwork")
                 layer["mouths"]={k:self.image(v) for k,v in entry["mouths"].items()}
-                if len({im.size for im in layer["mouths"].values()})>1: fail("mouth cels must have matching dimensions")
+                if len({self._original_sizes[id(im)] for im in layer["mouths"].values()})>1: fail("mouth cels must have matching dimensions")
                 layer["cues"]=MouthCues(read_json(local_file(self.root,entry["cues"])))
                 layer["offset"]=number(entry.get("cue_offset",0),"cue offset",-300,300)
             if "cels" in entry:
@@ -230,6 +241,8 @@ class Scene:
             controlled.update([c.upper,c.lower]);self.ik.append(c)
         for l in self.layers:
             if "mesh_spec" in l:
+                if self._render_compact and l["asset"].size!=self._original_sizes[id(l["asset"])]:
+                    fail("mesh source identity changed during render validation")
                 l["mesh"]=Mesh(l.pop("mesh_spec"),l["asset"],self.ids,self.duration)
                 if l["mesh"].weights is not None and any(len(ch)>1 for ch in l["track"].channels.values()):fail("skinned mesh transforms follow bones; animate the bones instead")
         self.bind,_=self.world_matrices(0,rest=True)
@@ -255,9 +268,32 @@ class Scene:
                 if im.format not in ("PNG","JPEG","WEBP"): fail("unsupported sprite format")
                 n=im.width*im.height
                 if n>MAX_ASSET_PIXELS or self.total_pixels+n>MAX_TOTAL_PIXELS: fail("decoded asset pixel budget exceeded")
-                self.assets[p]=im.convert("RGBA");self.total_pixels+=n
-                self.bboxes[id(self.assets[p])]=self.assets[p].getbbox(alpha_only=True)
+                source=im.convert("RGBA");self.total_pixels+=n
+                bounds=source.getbbox(alpha_only=True)
+                original_size=source.size
+                # Rendering-only backing store: the established zero-origin
+                # affine window preserves the exact transform coefficients,
+                # keeps a transparent apron and never changes the north/west
+                # boundary. Decode and charge the FULL source before cropping;
+                # source pixel limits and original cel dimension validation
+                # remain unchanged. Ordinary artist Scene images stay full.
+                if self._render_compact and p not in self._mesh_asset_paths:
+                    from .affine import source_window
+                    box=source_window(source,bounds)
+                    if box is not None:
+                        source=source.crop(box)
+                        self._compact_assets+=1
+                self.assets[p]=source
+                self._original_sizes[id(source)]=original_size
+                self.bboxes[id(source)]=bounds
+                self._retained_pixels+=source.width*source.height
         return self.assets[p]
+
+    def _source_storage_report(self):
+        # Pixel-buffer ledger only, not real peak process RSS.
+        return dict(assets=len(self.assets),compacted_assets=self._compact_assets,
+                    original_rgba_bytes=self.total_pixels*4,
+                    retained_rgba_bytes=self._retained_pixels*4)
     def _layer_patch(self,layer,t,camera,world,opacities,index,patch_cache):
         """Render one positioned, opacity-applied patch without compositing it."""
         im=layer.get("asset")

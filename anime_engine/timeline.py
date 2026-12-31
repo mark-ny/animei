@@ -146,7 +146,10 @@ class Project:
     one source scene reuse its validation metadata, not its decoded image
     buffers. No source audio is discarded implicitly.
     """
-    def __init__(self, path):
+    def __init__(self, path, *, _render_compact=False):
+        if type(_render_compact) is not bool:fail("render compact mode must be boolean")
+        self._render_compact = _render_compact
+        self._source_storage = {}
         self.path = Path(path).resolve()
         self.root = self.path.parent
         data = read_manifest(self.path)
@@ -208,6 +211,8 @@ class Project:
                     fail("project source pixel validation budget exceeded")
                 metadata[scene_path] = scene.frames
                 pixels[scene_path] = scene.total_pixels
+                if self._render_compact:
+                    self._source_storage[scene_path] = scene._source_storage_report()
                 del scene
                 # Scene validation builds recursive closures. Collect the
                 # now-unreachable cycles before loading the next asset set.
@@ -279,7 +284,7 @@ class Project:
 
     def _load_checked(self, path):
         try:
-            scene = Scene(path)
+            scene = Scene(path, _render_compact=True) if self._render_compact else Scene(path)
         except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
             raise ValueError(f"invalid shot scene {path.name}: {exc}") from exc
         if scene.size != self.size or scene.fps != self.fps:

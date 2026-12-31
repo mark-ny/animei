@@ -572,8 +572,19 @@ def render_project(manifest, path, cache_mib=0):
     """
     from .timeline import Project
 
-    project = Project(manifest)
+    compact = os.environ.get("ANIMEI_COMPACT_RENDER_ASSETS", "0")
+    if compact not in ("0", "1"):
+        fail("ANIMEI_COMPACT_RENDER_ASSETS must be 0 or 1")
+    project = Project(manifest, _render_compact=True) if compact == "1" else Project(manifest)
     result = render(project, path, cache_mib)
+    if compact == "1":
+        # Per unique validated scene. These are retained source rasters, not
+        # cache/mesh buffers or simultaneous process memory across all shots.
+        rows = [dict(scene=str(source.relative_to(project.root)), **storage)
+                for source,storage in project._source_storage.items()]
+        result["compact_render_assets"] = dict(scenes=rows,
+            max_original_scene_rgba_bytes=max(row["original_rgba_bytes"] for row in rows),
+            max_retained_scene_rgba_bytes=max(row["retained_rgba_bytes"] for row in rows))
     result["shots"] = _project_shot_report(project)
     if transitions := project.transition_report():
         result["dissolves"] = transitions
