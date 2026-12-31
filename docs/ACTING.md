@@ -1636,3 +1636,53 @@ remain different in the two drawings even after the opening counter-roll. A mech
 shot and a matched prop axis do not establish continuous 3D hand motion
 across the cut. No new speech, recognition, music or simulated motion
 generation is involved.
+
+### Clean-room reproduction of the complete original v0.36 courier story
+
+From a fresh Animei source checkout, this one local command reconstructs the
+complete original four-shot story without any earlier generated proof folders,
+downloaded media, recordings, or project paths:
+
+```sh
+PYTHONPATH=. python -m examples.courier_story_rebuild /path/to/fresh-output \
+  --rhubarb /path/to/trusted/rhubarb-1.14.0
+```
+
+It performs the published generators in fixed order: original wide courier
+art, sleeve/boot/grasp refinement, guarded retrieval acting, independently
+inked turn portrait, actual original synthetic FLITE dialogue and pinned
+Rhubarb recognition, continuous-turn acting, capsule insert and route-light
+art, story assembly, registered wide head re-ink, and matched cut refinement.
+The generator dependencies are local. Rhubarb may be explicitly supplied or
+found on PATH, but must match SHA-256
+`d9aefa0627f843cd306333cc761368c4750ceddfa43236f0e607fa074249390c`.
+No download or installation is attempted. FFmpeg and ffprobe must be on PATH
+and FFmpeg must include the FLITE source filter. Python, Pillow and NumPy are
+required. The tested reference combination is Linux x86-64, Python 3.12.16,
+Pillow 13.0.0, NumPy 2.3.5, zlib 1.4 and FFmpeg/ffprobe 7.1.6-0+deb13u1,
+with the pinned official Rhubarb 1.14.0. Local tool versions are recorded.
+
+The stage runs generators in isolated local subprocesses and a temporary
+directory beside the requested destination. It retains the existing hard
+source and audio hashes; it does not disable them to make a different
+toolchain pass. The final 101-file generated source closure has canonical
+relative-path/SHA256 inventory hash
+`155a91e96c342eb93a01353e39f4d135638ebc7ea5da7a9d58f066c9f2a0fbfc`.
+The four scene JSON hashes, exact 238-frame project manifest, original
+synthetic WAV, actual Rhubarb cues and final 476,000-sample stereo mix must
+match the reference. If local synthesis, floating-point evaluation or
+image encoding differs, the rebuild fails closed before publishing; matching
+software versions do not alone guarantee cross-platform byte identity.
+
+The default also renders the 1080×1920 H.264/AAC 238-frame story, performs
+normal strict MP4 verification, then independently raw-decodes every frame,
+checks native source sample pixels and decoded stereo audio alignment.
+Encoder bitstreams are not guaranteed byte-identical across FFmpeg builds.
+Use `--source-only` to generate and verify the exact editable source closure
+without rendering. In either mode the output directory is published
+atomically with no replacement only on success, containing `project.json`,
+local dependencies, `rebuild-report.json` (and `story.mp4` in render mode).
+No prior artifact or media is required. A failure leaves the target absent;
+an existing destination is refused unchanged. The original dialogue is
+synthetic diagnostic speech, not a professional recorded voice, and this
+rebuild is a reproducibility demonstration rather than studio-quality art.

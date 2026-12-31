@@ -1,0 +1,182 @@
+"""Actual interrupted/restarted RGBA preparation and exact bounded MP4 export."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+import wave
+
+from PIL import Image,ImageDraw
+
+from anime_engine import frame_job
+from anime_engine.frame_job import start,resume,verify,export
+from anime_engine.preview import PreviewRange,render_preview,verify_preview
+from anime_engine.timeline import Project
+
+LINUX=sys.platform.startswith('linux')
+
+
+@unittest.skipUnless(LINUX,'Linux atomic job directory and file lock required')
+class FrameJobTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        im=Image.new('RGBA',(32,32));ImageDraw.Draw(im).rectangle((4,3,17,21),fill=(60,120,200,180));im.save(self.root/'art.png')
+        for n,x,color in [('a',2,'#00000000'),('b',9,'#384557')]:
+            doc={'version':1,'canvas':{'width':64,'height':96,'fps':29,'duration':6/29,'background':color},
+                 'layers':[{'id':'art','asset':'art.png','transform':{'x':x,'y':8},'keyframes':[{'t':4/29,'x':x+11}]}]}
+            (self.root/f'{n}.json').write_text(json.dumps(doc))
+        raw=bytearray(48000)
+        for at in (300,2507,7311,11923,17881):raw[at*2:at*2+2]=(2000).to_bytes(2,'little',signed=True)
+        with wave.open(str(self.root/'click.wav'),'wb') as w:
+            w.setparams((1,2,48000,0,'NONE',''));w.writeframes(raw)
+        self.project=self.root/'project.json'
+        self.doc={'version':1,'canvas':{'width':64,'height':96,'fps':29},
+                  'shots':[{'id':'a','scene':'a.json','start':0,'end':6},
+                           {'id':'b','scene':'b.json','start':0,'end':6,'dissolve':2,'dissolve_alpha':'premultiplied'}],
+                  'audio':'click.wav'}
+        self.project.write_text(json.dumps(self.doc))
+        self.job=self.root/'job'
+    def begin(self,count=2):
+        return start(self.project,self.job,start_frame=1,end_frame=9,divisor=2,max_new=count,max_mib=8)
+
+    def test_resume_reuses_exact_prefix_and_recompute(self):
+        first=self.begin()
+        self.assertEqual(first['verified_frames'],2);self.assertFalse(first['complete'])
+        self.assertEqual(verify(self.project,self.job)['verified_frames'],2)
+        self.assertTrue((self.job/'frame_000000/pixels.png').is_file())
+        receipt=(self.job/'frame_000000/record.json').read_bytes()
+        im=(self.job/'frame_000000/pixels.png').read_bytes()
+        indices=[];orig=PreviewRange.frame
+        def tracked(self,index,*,patch_cache=None):
+            indices.append(index);return orig(self,index,patch_cache=patch_cache)
+        with patch.object(PreviewRange,'frame',tracked):
+            second=resume(self.project,self.job,max_new=2)
+            final=resume(self.project,self.job)
+        self.assertEqual(indices,list(range(2,8)))
+        self.assertEqual(second['new_frames'],2);self.assertEqual(final['new_frames'],4)
+        self.assertEqual(final['verified_frames'],8);self.assertTrue(final['complete'])
+        self.assertEqual((self.job/'frame_000000/pixels.png').read_bytes(),im)
+        self.assertEqual((self.job/'frame_000000/record.json').read_bytes(),receipt)
+        self.assertEqual(final['job_bytes'],sum(p.stat().st_size for p in self.job.rglob('*') if p.is_file()))
+        self.assertLessEqual(final['job_bytes'],8*1024**2)
+        self.assertEqual(verify(self.project,self.job,recompute=True)['recomputed_frames'],8)
+        self.assertEqual(resume(self.project,self.job)['new_frames'],0)
+        # Premultiplied incoming overlap at absolute project frames4,5.
+        row=json.loads((self.job/'frame_000003/record.json').read_text())
+        self.assertEqual(row['timeline_frame'],4)
+        self.assertEqual(row['dissolve_alpha'],'premultiplied')
+        self.assertEqual([v['weight'] for v in row['sources']],[[2,3],[1,3]])
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg unavailable')
+    def test_complete_export_no_scene_recomposition_exact_audio_video(self):
+        self.begin()
+        with self.assertRaisesRegex(ValueError,'incomplete'):
+            export(self.project,self.job,self.root/'partial.mp4')
+        self.assertFalse((self.root/'partial.mp4').exists())
+        resume(self.project,self.job)
+        baseline=self.root/'baseline.mp4'
+        render_preview(self.project,baseline,start=1,end=9,divisor=2)
+        output=self.root/'cached.mp4'
+        with patch.object(PreviewRange,'frame',side_effect=AssertionError('must not recompose cached video')):
+            result=export(self.project,self.job,output)
+        self.assertEqual(result['prepared_frames_used'],8)
+        self.assertEqual(result['decoded_frames'],8)
+        self.assertEqual(output.read_bytes(),baseline.read_bytes())
+        actual=verify_preview(self.project,output,start=1,end=9,divisor=2)
+        self.assertEqual(actual['decoded_frames'],8)
+        self.assertEqual(actual['audio_timeline_samples'],13241)
+        with self.assertRaisesRegex(ValueError,'fresh MP4'):export(self.project,self.job,output)
+        with self.assertRaisesRegex(ValueError,'outside the frame job'):export(self.project,self.job,self.job/'internal.mp4')
+
+    def test_abrupt_killed_worker_then_resume(self):
+        marker=self.root/'committed'
+        # Test-owned subprocess stops after one real atomic frame commit;
+        # parent kills it while lock is held, then actual resume continues.
+        code=("import sys,time,pathlib;from anime_engine import frame_job as m;"
+              "original=m._commit_frame;"
+              "exec('def stop(*a,**kw):\\n result=original(*a,**kw)\\n pathlib.Path(sys.argv[3]).write_text(\"committed\")\\n time.sleep(60)\\n return result');"
+              "m._commit_frame=stop;m.start(sys.argv[1],sys.argv[2],start_frame=1,end_frame=9,divisor=2,max_mib=8)")
+        env=os.environ.copy();env['PYTHONPATH']=str(Path(frame_job.__file__).resolve().parent.parent)
+        child=subprocess.Popen([sys.executable,'-c',code,str(self.project),str(self.job),str(marker)],env=env,
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            deadline=time.monotonic()+20
+            while not marker.exists() and child.poll() is None and time.monotonic()<deadline:time.sleep(.05)
+            self.assertTrue(marker.exists(),'test worker never published first frame')
+            self.assertTrue((self.job/'frame_000000/record.json').is_file())
+            with self.assertRaisesRegex(ValueError,'already in use'):resume(self.project,self.job)
+            child.kill();child.wait(timeout=5)
+            self.assertNotEqual(child.returncode,0)
+            partial=verify(self.project,self.job)
+            self.assertEqual(partial['verified_frames'],1);self.assertFalse(partial['complete'])
+            final=resume(self.project,self.job)
+            self.assertEqual(final['new_frames'],7);self.assertTrue(final['complete'])
+            self.assertEqual(verify(self.project,self.job,recompute=True)['recomputed_frames'],8)
+        finally:
+            if child.poll() is None:child.kill();child.wait()
+
+    def test_corruption_staleness_and_holes_fail_closed(self):
+        self.begin(3)
+        p=self.job/'frame_000001/pixels.png';old=p.read_bytes();p.write_bytes(old[:-1]+bytes([old[-1]^1]))
+        with self.assertRaises((ValueError,OSError,EOFError)):resume(self.project,self.job)
+        self.assertFalse((self.job/'frame_000003').exists());p.write_bytes(old)
+        record=self.job/'frame_000000/record.json';before=record.read_bytes()
+        row=json.loads(before);row['timeline_frame']=99;record.write_text(json.dumps(row))
+        with self.assertRaisesRegex(ValueError,'receipt'):verify(self.project,self.job)
+        record.write_bytes(before)
+        original=self.project.read_bytes();self.project.write_bytes(original+b'\n')
+        with self.assertRaisesRegex(ValueError,'stale frame job'):resume(self.project,self.job)
+        self.project.write_bytes(original)
+        oldflag=os.environ.get('ANIMEI_AFFINE_WINDOW','0')
+        with patch.dict(os.environ,{'ANIMEI_AFFINE_WINDOW':'1' if oldflag=='0' else '0'}):
+            with self.assertRaisesRegex(ValueError,'stale frame job'):resume(self.project,self.job)
+        shutil.rmtree(self.job/'frame_000001')
+        with self.assertRaisesRegex(ValueError,'missing middle'):resume(self.project,self.job)
+
+    def test_symlinks_extras_and_forged_receipt_recompute(self):
+        self.begin(1)
+        p=self.job/'frame_000000/pixels.png'
+        original=p.read_bytes();p.unlink();outside=self.root/'outside.png';outside.write_bytes(original);p.symlink_to(outside)
+        with self.assertRaises(OSError):verify(self.project,self.job)
+        p.unlink();p.write_bytes(original)
+        extra=self.job/'extra';extra.write_text('unexpected')
+        with self.assertRaisesRegex(ValueError,'unexpected'):resume(self.project,self.job)
+        extra.unlink()
+        # A locally coherent deliberate rewrite of both pixels and receipt
+        # is not authenticated. Explicit recompute detects the forged pixels.
+        Image.new('RGBA',(32,48),(255,2,3,255)).save(p)
+        header=json.loads((self.job/'job.json').read_text());view=PreviewRange(Project(self.project),1,9,2)
+        decoded=frame_job._decoded_png(self.job/'frame_000000','pixels.png',view.size,32*1024**2)
+        (self.job/'frame_000000/record.json').write_bytes(frame_job._canonical(frame_job._receipt(header,view,0,decoded)))
+        self.assertTrue(verify(self.project,self.job)['valid'])
+        with self.assertRaisesRegex(ValueError,'independent source evaluation'):
+            verify(self.project,self.job,recompute=True)
+
+    def test_hard_accumulated_frame_disk_cap(self):
+        # Original deterministic noisy raster forces one PNG beyond 1 MiB.
+        im=Image.frombytes('RGB',(640,640),random.Random(5).randbytes(640*640*3))
+        im.save(self.root/'noisy.png')
+        scene={'version':1,'canvas':{'width':640,'height':640,'fps':4,'duration':1},
+               'layers':[{'id':'noise','asset':'noisy.png'}]}
+        (self.root/'noisy-scene.json').write_text(json.dumps(scene))
+        project=self.root/'noisy-project.json'
+        project.write_text(json.dumps({'version':1,'canvas':{'width':640,'height':640,'fps':4},
+                                       'shots':[{'id':'s','scene':'noisy-scene.json'}]}))
+        with self.assertRaisesRegex(ValueError,'byte budget'):
+            start(project,self.job,start_frame=0,end_frame=2,divisor=1,max_mib=1)
+        self.assertEqual({p.name for p in self.job.iterdir()},{'job.json','job.lock'})
+        self.assertLessEqual(sum(p.stat().st_size for p in self.job.iterdir()),1024**2)
+        self.assertEqual(verify(project,self.job)['verified_frames'],0)
+        with self.assertRaisesRegex(ValueError,'fresh output directory'):
+            start(project,self.job,start_frame=0,end_frame=2,divisor=1,max_mib=2)
+
+
+if __name__=='__main__':unittest.main()

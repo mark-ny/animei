@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.36.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.37.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.37: clean-room story rebuild, multi-pose artwork handoff and resumable rendering
+
+- Reproduce the original 238-frame matched signal story from published source and precisely pinned, locally installed dependencies using one command. Exact source and audio guards fail closed if the local toolchain changes the reference bytes; optional full native render and independent decode. See `docs/ACTING.md`.
+- Export and non-destructively revise a batch of registered pose artwork via OpenRaster. Validate selected asset slots, transforms, source hashes, exact alpha and required pins without overwriting original drawings; reject conflicting edits to shared drawings. See `docs/REGISTERED_POSE_BATCH.md`.
+- Prepare bounded lossless project preview frames into an explicit, verified local checkpoint cache. Resume only missing contiguous-tail frames, independently recompose on request, and export the complete cache through the normal video/audio encoder and verification. This improves recovery, not a guaranteed speed or RAM improvement. See `docs/FRAME_JOB.md`.
 
 ## Version 0.36: registered character continuity and offline timeline control
 
