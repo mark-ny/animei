@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.40.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.41.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.41: match-on-action placement insert, detailed grip art and native cache profiling
+
+- A new original three-shot edit of the balanced observatory action retains all five seconds of timing, replacing the central seating/release interval with a native re-inked 5× close insert. Exact mapped hand/prop, weighted-sleeve and light timing checks preserve action continuity before returning to the wide shot. See `docs/COURIER_PLACEMENT_INSERT.md`.
+- An independently re-inked original macro grip adds more distinct finger, thumb, nail and forearm detail with explicit editable lighting masks. Original contact pins, source controls and unrelated assets remain unchanged; the hand silhouette is deliberately redrawn and still stylized. See `docs/COURIER_GRIP_REINK.md`.
+- Compare bounded representative native ranges in fresh processes using existing renderer presets, with exact per-frame RGBA parity, timing and cache/RSS counters. On the tested native mesh scene, guarded window modes substantially reduce source conversion work and mesh windows reduce sampled process memory; timing varies, defaults are unchanged. See `docs/RENDER_COMPARE.md`.
 
 ## Version 0.40: refined courier body acting, composed observatory stage and one-command studio delivery
 
