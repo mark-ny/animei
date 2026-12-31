@@ -1,0 +1,314 @@
+"""Fixed, offline registered-cel paint UI; source artwork is inert JSON."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import json
+
+CSS = r"""
+:root{color-scheme:dark;--bg:#111923;--panel:#192735;--line:#405665;--fg:#f1f5f6;--muted:#b6c9d1;--mint:#b1e6cc;--amber:#ffd58e}*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);margin:0;font:15px/1.48 system-ui,sans-serif}header,main{max-width:1440px;margin:auto;padding:18px clamp(12px,3vw,28px)}header{border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(23px,4vw,32px)}h2{font-size:19px}h3{font-size:15px}small,.muted{color:var(--muted)}code,p,small{overflow-wrap:anywhere}a{color:var(--mint)}.badge{color:var(--mint);font-weight:bold;font-size:12px;text-transform:uppercase;letter-spacing:.15em}.grid{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(260px,1fr);gap:14px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}button,select,input{font:inherit;background:#101c28;color:var(--fg);min-height:38px;border:1px solid var(--line);border-radius:6px;padding:6px}button{cursor:pointer;font-weight:600}button[disabled]{opacity:.45;cursor:not-allowed}button[aria-pressed=true],button.primary{background:var(--mint);color:#153324}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--amber);outline-offset:2px}input[type=range]{min-height:30px;width:100%;accent-color:var(--mint)}input[type=color]{width:56px;padding:3px;cursor:pointer}input[type=checkbox]{accent-color:var(--mint);min-height:auto;width:18px;height:18px;vertical-align:middle}label{font-weight:600;font-size:13px}.field{display:flex;flex-direction:column;gap:4px;margin:10px 0}.stage-scroll{overflow:auto;height:min(665px,70vh);background:#0c151d;border:1px solid var(--line);border-radius:6px;overscroll-behavior:contain}.stage{position:relative;width:100%;min-width:1px;margin:auto;isolation:isolate;background:repeating-conic-gradient(#a9acaa 0% 25%,#d2d5ce 0% 50%) 50%/24px 24px}.stage.z150{width:150%}.stage.z200{width:200%}.stage.z300{width:300%}.stage canvas{width:100%;height:auto;display:block}.stage .overlay{position:absolute;inset:0;pointer-events:none}.stage #art{cursor:crosshair;touch-action:none}.stage #onion{opacity:.7}.stage #pins{opacity:.9}.notice{padding:10px;margin:10px 0;background:#0d1823;border-left:3px solid var(--mint)}.notice[data-error=true]{border-color:#ffacac;color:#ffcbcb}.context{width:100%;height:auto;border-radius:7px;display:block;border:1px solid var(--line)}.split{display:grid;grid-template-columns:1fr 1fr;gap:8px}.meta{font:12px ui-monospace,monospace;word-break:break-all}#pin-list{font-size:13px;margin:5px 0;padding-left:20px}.track{padding:12px;border:1px solid var(--line);border-radius:7px;display:block;margin:10px 0;background:var(--panel)}[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr}.stage-scroll{height:min(540px,65vh)}}
+"""
+
+SCRIPT = r"""
+"use strict";
+(async()=>{
+ const el=id=>document.getElementById(id), d=JSON.parse(el("painter-data").textContent);
+ const [w,h]=d.entry.size, art=el("art"), onion=el("onion"), pins=el("pins");
+ // Only the art canvas is ever exported. Reference and registration overlays are separate backing stores.
+ for(const c of [art,onion,pins]){c.width=w;c.height=h;}
+ const ctx=art.getContext("2d",{willReadFrequently:true}),oc=onion.getContext("2d"),pc=pins.getContext("2d");
+ const tmp=document.createElement("canvas");tmp.width=w;tmp.height=h;const tc=tmp.getContext("2d");
+ const refs=new Map(),roles=d.entry.roles,undo=[],redo=[];
+ const limit=Math.max(1,Math.min(24,Math.floor(48*1024*1024/(12*w*h))));
+ let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null;
+ function note(message,error=false){el("status").textContent=message;el("status").dataset.error=String(error);}
+ function toggle(){
+   el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
+   for(const id of ["seed-current","seed-previous","seed-following","seed-blank"])el(id).disabled=!ready||busy||!!stroke;
+   el("download").disabled=!ready||busy||!!stroke||!changed;
+   el("draft").disabled=!ready||busy||!!stroke||!changed;el("reopen").disabled=!ready||busy||!!stroke;
+   el("history").textContent="Undo "+undo.length+" / "+limit+" · Redo "+redo.length;
+ }
+ const snapshot=()=>ctx.getImageData(0,0,w,h);
+ const state=()=>({image:snapshot(),origin});
+ function remember(old){undo.push(old);if(undo.length>limit)undo.shift();redo.length=0;changed=true;}
+ function put(s){ctx.putImageData(s.image,0,0);origin=s.origin;}
+ function undoStep(){if(!ready||busy||stroke||!undo.length)return;redo.push(state());put(undo.pop());changed=true;toggle();note("Undid last paint action.");}
+ function redoStep(){if(!ready||busy||stroke||!redo.length)return;undo.push(state());put(redo.pop());changed=true;toggle();note("Restored last undone action.");}
+ function seed(role){
+   if(!ready||busy||stroke)return;remember(state());ctx.clearRect(0,0,w,h);origin=null;
+   if(role!=="blank"){ctx.drawImage(refs.get(roles[role]),0,0);origin={ref:roles[role]};}
+   toggle();note(role==="blank"?"Cleared artwork; onion guides remain independent.":"Copied the exact "+role+" cel into the editable artwork. Edit it before export.");
+ }
+ function load(url,localFile=false){return new Promise((resolve,reject)=>{
+   if(typeof url!=="string"||!(localFile?url.startsWith("blob:"):url.startsWith("data:image/png;base64,")))return reject(Error("Invalid local PNG reference"));
+   const im=new Image();im.onload=()=>im.width===w&&im.height===h?resolve(im):reject(Error("Reference registration mismatch"));im.onerror=()=>reject(Error("Could not load local drawing"));im.src=url;
+ });}
+ function tint(role,color){
+   tc.clearRect(0,0,w,h);tc.globalCompositeOperation="source-over";tc.drawImage(refs.get(roles[role]),0,0);
+   tc.globalCompositeOperation="source-in";tc.fillStyle=color;tc.fillRect(0,0,w,h);tc.globalCompositeOperation="source-over";
+   oc.globalAlpha=.35;oc.drawImage(tmp,0,0);oc.globalAlpha=1;
+ }
+ function guides(){
+   if(!ready)return;
+   oc.clearRect(0,0,w,h);
+   if(el("previous").checked)tint("previous","#009ddd");
+   if(el("following").checked)tint("following","#ef367b");
+   pc.clearRect(0,0,w,h);
+   if(el("pin-guides").checked){
+     const radius=Math.max(4,Math.min(12,Math.floor(Math.min(w,h)/70)));
+     for(const pin of d.pins){const [x,y]=pin.point;pc.strokeStyle="#252a2e";pc.lineWidth=3;
+       pc.beginPath();pc.arc(x+.5,y+.5,radius,0,Math.PI*2);pc.stroke();pc.strokeStyle="#ffdd5d";pc.lineWidth=1.5;
+       pc.beginPath();pc.moveTo(x-radius-2,y+.5);pc.lineTo(x+radius+2,y+.5);pc.moveTo(x+.5,y-radius-2);pc.lineTo(x+.5,y+radius+2);pc.stroke();}
+   }
+ }
+ function position(e){
+   const r=art.getBoundingClientRect();if(!(r.width>0&&r.height>0))return null;
+   // Clamp pointer capture to visible native boundaries; no wrap to another side.
+   return {x:Math.max(0,Math.min(w-.001,(e.clientX-r.left)*w/r.width)),
+     y:Math.max(0,Math.min(h-.001,(e.clientY-r.top)*h/r.height)),
+     pressure:el("pressure").checked&&e.pointerType==="pen"&&Number.isFinite(e.pressure)?Math.max(.12,Math.min(1,e.pressure)):1};
+ }
+ function line(a,b,settings){
+   const pressure=(a.pressure+b.pressure)/2,r=Math.max(.5,settings.size*pressure/2);
+   ctx.globalCompositeOperation=settings.mode==="eraser"?"destination-out":"source-over";
+   ctx.globalAlpha=settings.opacity;ctx.fillStyle=settings.color;ctx.strokeStyle=settings.color;
+   ctx.lineCap="round";ctx.lineJoin="round";ctx.lineWidth=r*2;
+   ctx.beginPath();
+   if(Math.abs(a.x-b.x)+Math.abs(a.y-b.y)<.01){ctx.arc(b.x,b.y,r,0,Math.PI*2);ctx.fill();}
+   else{ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
+   ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";
+ }
+ function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","pick"])el(k).setAttribute("aria-pressed",String(k===mode));}
+ function begin(e){
+   if(!ready||busy||stroke||e.button!==0||e.isPrimary===false)return;
+   const p=position(e);if(!p)return;e.preventDefault();
+   if(mode==="pick"){
+     const rgba=ctx.getImageData(Math.floor(p.x),Math.floor(p.y),1,1).data;
+     if(rgba[3]===0){note("Color picker samples editable artwork only, not onion guides.",true);return;}
+     el("color").value="#"+[rgba[0],rgba[1],rgba[2]].map(x=>x.toString(16).padStart(2,"0")).join("");select("brush");return;
+   }
+   const size=Math.max(1,Math.min(96,Number(el("size").value)||8)),opacity=Math.max(.01,Math.min(1,Number(el("opacity").value)/100||1));
+   const color=/^#[a-fA-F0-9]{6}$/.test(el("color").value)?el("color").value:"#263847";
+   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color}};
+   art.setPointerCapture(e.pointerId);line(p,p,stroke.settings);toggle();
+ }
+ function move(e){
+   if(!stroke||e.pointerId!==stroke.id)return;e.preventDefault();
+   const points=typeof e.getCoalescedEvents==="function"?e.getCoalescedEvents():[];
+   for(const point of (points.length?points:[e])){const p=position(point);if(p){line(stroke.last,p,stroke.settings);stroke.last=p;}}
+ }
+ function end(e,cancel=false){
+   if(!stroke||e.pointerId!==stroke.id)return;
+   if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)line(stroke.last,p,stroke.settings);}
+   const old=stroke.old;stroke=null;
+   if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
+   if(cancel){put(old);note("Canceled unfinished stroke.");}else{remember(old);note("Stroke drawn on candidate artwork.");}
+   toggle();
+ }
+ function validate(a,display){
+   let translucent=false,solid=false;
+   for(let i=3;i<a.length;i+=4){if(a[i]===0)translucent=true;if(a[i]>=128)solid=true;if(translucent&&solid)break;}
+   if(!translucent||!solid)throw Error("Candidate requires a transparent background and solid painted pixels.");
+   for(const pin of d.pins){const[x,y]=pin.point;
+     for(let yy=y-1;yy<=y+1;yy++)for(let xx=x-1;xx<=x+1;xx++)if(a[(yy*w+xx)*4+3]<128)throw Error("Registration pin "+pin.id+" needs a solid 3 × 3 neighborhood.");
+   }
+   for(const im of refs.values()){
+     tc.clearRect(0,0,w,h);tc.drawImage(im,0,0);const old=tc.getImageData(0,0,w,h).data;
+     let same=true;for(let i=0;i<display.length;i++){if(display[i]!==old[i]){same=false;break;}}
+     if(same)throw Error("Candidate is identical to a neighboring or current cel; create a distinct drawing.");
+   }
+ }
+ function pngHeader(bytes){
+   if(bytes.byteLength<33||bytes.byteLength>32*1024*1024)throw Error("Draft must be a PNG no larger than 32 MiB.");
+   const a=new Uint8Array(bytes),v=new DataView(bytes),signature=[137,80,78,71,13,10,26,10];
+   if(!signature.every((x,i)=>a[i]===x)||v.getUint32(8)!==13||String.fromCharCode(...a.subarray(12,16))!=="IHDR"||
+     v.getUint32(16)!==w||v.getUint32(20)!==h)throw Error("Select a PNG with the exact registered native dimensions.");
+   if(a[24]!==8||a[25]!==6||a[26]!==0||a[27]!==0||a[28]!==0)throw Error("Reopen a non-interlaced 8-bit RGBA PNG to preserve exact unpainted artwork.");
+   // Verify bounded chunk framing before asking the browser to decode; an
+   // animation, malformed chunk or trailing data is not a single draft cel.
+   let p=8,seenHeader=false,seenData=false,ended=false,count=0;const chunks=[];
+   while(p<a.length){
+     if(++count>10000||a.length-p<12)throw Error("Malformed or oversized PNG chunk inventory.");
+     const n=v.getUint32(p),type=String.fromCharCode(...a.subarray(p+4,p+8));
+     if(n>a.length-p-12||!/^([A-Za-z]{4})$/.test(type))throw Error("Malformed PNG chunk.");
+     if(type==="IHDR"){if(seenHeader||p!==8||n!==13)throw Error("Invalid PNG header.");seenHeader=true;}
+     if(["acTL","fcTL","fdAT"].includes(type))throw Error("Animated PNGs cannot be reopened as a cel.");
+     let crc=0xffffffff;for(let i=p+4;i<p+8+n;i++)crc=(crc>>>8)^crcTable[(crc^a[i])&255];
+     if(((crc^0xffffffff)>>>0)!==v.getUint32(p+8+n))throw Error("PNG chunk checksum mismatch.");
+     if(type==="IDAT"){seenData=true;chunks.push(a.subarray(p+8,p+8+n));}
+     p+=12+n;
+     if(type==="IEND"){if(n!==0||p!==a.length)throw Error("Invalid PNG ending.");ended=true;break;}
+   }
+   if(!(seenHeader&&seenData&&ended))throw Error("Incomplete PNG draft.");
+   return chunks;
+ }
+ async function streamBytes(stream,limit,exact=false){
+   const reader=stream.getReader(),chunks=[];let total=0;
+   try{while(true){const {value,done}=await reader.read();if(done)break;total+=value.byteLength;if(total>limit){await reader.cancel();throw Error("PNG pixel stream exceeds its declared bounds.");}chunks.push(value);}}
+   finally{reader.releaseLock();}
+   if(exact&&total!==limit)throw Error("PNG pixel stream length differs from native dimensions.");
+   const out=new Uint8Array(total);let p=0;for(const c of chunks){out.set(c,p);p+=c.byteLength;}return out;
+ }
+ function paeth(a,b,c){const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);return pa<=pb&&pa<=pc?a:pb<=pc?b:c;}
+ async function straightRGBA(bytes){
+   const chunks=pngHeader(bytes);
+   const stride=w*4,raw=await streamBytes(new Blob(chunks).stream().pipeThrough(new DecompressionStream("deflate")),(stride+1)*h,true);
+   const out=new Uint8Array(stride*h);let src=0;
+   for(let y=0;y<h;y++){
+     const filter=raw[src++];if(filter>4)throw Error("Invalid PNG scanline filter.");
+     for(let x=0;x<stride;x++){const p=y*stride+x,left=x>=4?out[p-4]:0,up=y?out[p-stride]:0,ul=y&&x>=4?out[p-stride-4]:0;
+       out[p]=(raw[src++]+(filter===0?0:filter===1?left:filter===2?up:filter===3?Math.floor((left+up)/2):paeth(left,up,ul)))&255;}
+   }return out;
+ }
+ function referenceBytes(name){
+   const base=d.refs[name].slice("data:image/png;base64,".length),s=atob(base),out=new Uint8Array(s.length);
+   for(let i=0;i<s.length;i++)out[i]=s.charCodeAt(i);return out.buffer;
+ }
+ async function restoreExact(display){
+   const result=new Uint8Array(display);
+   if(!origin)return result;
+   let exact,normalized;
+   if(origin.ref){
+     exact=await straightRGBA(referenceBytes(origin.ref));
+     tc.clearRect(0,0,w,h);tc.drawImage(refs.get(origin.ref),0,0);normalized=tc.getImageData(0,0,w,h).data;
+   }else{exact=origin.exact;normalized=origin.normalized;}
+   // Canvas stores premultiplied color internally. Preserve the seeded
+   // straight RGBA at EVERY pixel whose displayed value was not changed;
+   // a round trip cannot silently recolor unpainted antialiased edges.
+   for(let i=0;i<result.length;i+=4){
+     if(display[i]===normalized[i]&&display[i+1]===normalized[i+1]&&display[i+2]===normalized[i+2]&&display[i+3]===normalized[i+3]){
+       result[i]=exact[i];result[i+1]=exact[i+1];result[i+2]=exact[i+2];result[i+3]=exact[i+3];}
+   }return result;
+ }
+ const crcTable=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=n&1?(n>>>1)^0xedb88320:n>>>1;return n>>>0;});
+ function chunk(name,data){
+   const out=new Uint8Array(12+data.length),v=new DataView(out.buffer);v.setUint32(0,data.length);
+   for(let i=0;i<4;i++)out[4+i]=name.charCodeAt(i);out.set(data,8);let crc=0xffffffff;
+   for(let i=4;i<8+data.length;i++)crc=(crc>>>8)^crcTable[(crc^out[i])&255];
+   v.setUint32(8+data.length,(crc^0xffffffff)>>>0);return out;
+ }
+ async function nativePNG(rgba){
+   const stride=w*4,raw=new Uint8Array((stride+1)*h);
+   for(let y=0;y<h;y++)raw.set(rgba.subarray(y*stride,(y+1)*stride),y*(stride+1)+1);
+   const compressed=await streamBytes(new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate")),32*1024*1024-57);
+   const header=new Uint8Array(13),v=new DataView(header.buffer);v.setUint32(0,w);v.setUint32(4,h);header[8]=8;header[9]=6;
+   return new Blob([new Uint8Array([137,80,78,71,13,10,26,10]),chunk("IHDR",header),chunk("IDAT",compressed),chunk("IEND",new Uint8Array())],{type:"image/png"});
+ }
+ async function reopen(){
+   if(!ready||busy||stroke)return;
+   const input=el("reopen"),file=input.files?.[0];input.value="";
+   if(!file)return;
+   busy=true;toggle();let url=null;
+   try{
+     if(file.size>32*1024*1024)throw Error("Draft PNG exceeds the 32 MiB local file limit.");
+     const bytes=await file.arrayBuffer();const exact=await straightRGBA(bytes);
+     // Decode the exact validated bytes, not a second read of an input file.
+     const blob=new Blob([bytes],{type:"image/png"});url=URL.createObjectURL(blob);
+     const im=await load(url,true);
+     remember(state());ctx.clearRect(0,0,w,h);ctx.drawImage(im,0,0);origin={exact,normalized:snapshot().data};
+     note("Reopened a local registered PNG. The previous artwork is available through Undo; no source file was changed.");
+   }catch(e){note(e.message,true);}finally{if(url)URL.revokeObjectURL(url);busy=false;toggle();}
+ }
+ async function download(draft=false){
+   if(!ready||busy||stroke||!changed)return;
+   busy=true;toggle();
+   try{
+     const display=snapshot().data,rgba=await restoreExact(display);
+     if(!draft)validate(rgba,display);
+     const blob=await nativePNG(rgba);
+     if(blob.size>32*1024*1024)throw Error("Candidate PNG exceeds the 32 MiB local file limit.");
+     const filename=draft?d.entry.slot+"-draft.png":d.entry.candidate;
+     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+     note(draft?"Downloaded work-in-progress "+filename+". Reopen it later and finish registration; it is not a reviewed candidate.":"Downloaded "+filename+". Move it to a separate drawings folder, then run the guarded project cel plan. No project edit applied.");
+   }catch(e){note(e.message,true);}finally{busy=false;toggle();}
+ }
+ el("title").textContent=d.entry.layer+" · draw native cel";
+ el("summary").textContent=d.shot+" · project ["+d.project_interval.join(", ")+") · source ["+d.source_interval.join(", ")+") · "+w+" × "+h+" local pixels";
+ el("identity").textContent="Prepared handoff "+d.handoff_sha256+" · candidate "+d.entry.candidate;
+ for(const pin of d.pins){const li=document.createElement("li");li.textContent=pin.id+" · "+pin.point.join(", ");el("pin-list").append(li);}
+ if(typeof d.context==="string"&&d.context.startsWith("data:image/png;base64,"))el("context").src=d.context;
+ for(const k of ["brush","eraser","pick"])el(k).addEventListener("click",()=>select(k));
+ for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
+ for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
+ el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
+ for(const k of ["size","opacity"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":"%"));
+ art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
+ art.addEventListener("pointerup",e=>end(e));art.addEventListener("pointercancel",e=>end(e,true));art.addEventListener("lostpointercapture",e=>end(e,true));
+ el("undo").addEventListener("click",undoStep);el("redo").addEventListener("click",redoStep);el("download").addEventListener("click",()=>download());el("draft").addEventListener("click",()=>download(true));el("reopen").addEventListener("change",reopen);
+ document.addEventListener("keydown",e=>{
+   if(["INPUT","TEXTAREA","SELECT"].includes(e.target?.tagName))return;
+   const key=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&key==="z"){e.preventDefault();e.shiftKey?redoStep():undoStep();}
+   else if((e.ctrlKey||e.metaKey)&&key==="y"){e.preventDefault();redoStep();}
+   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","i"].includes(key))select({b:"brush",e:"eraser",i:"pick"}[key]);
+ });
+ toggle();
+ try{
+   for(const [name,url] of Object.entries(d.refs))refs.set(name,await load(url));
+   if(typeof CompressionStream!=="function"||typeof DecompressionStream!=="function")throw Error("PNG exact-pixel browser streams are unavailable; use the prepared ORA in a local painter instead.");
+   ctx.drawImage(refs.get(roles.current),0,0);origin={ref:roles.current};ready=true;guides();toggle();note("Ready. Start with the editable current drawing or choose a different seed. Onion/pin guides are never exported.");
+ }catch(e){note(e.message,true);}
+})();
+"""
+
+BODY = """
+<header><div class="badge">Animei / artist painter</div><h1 id="title">Registered cel</h1><p id="summary"></p><small id="identity" class="meta"></small></header>
+<main class="grid"><section class="panel"><div class="toolbar" aria-label="Paint tools">
+<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="pick" aria-pressed="false">Pick color · I</button>
+<label>Ink <input id="color" type="color" value="#263847"></label>
+<button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
+<label>Zoom <select id="zoom"><option value="">Fit</option><option value="z150">150%</option><option value="z200">200%</option><option value="z300">300%</option></select></label></div>
+<div class="stage-scroll"><div class="stage" id="stage"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas></div></div>
+<div class="toolbar"><span id="history" class="muted"></span><button id="draft" disabled>Save draft PNG</button><button class="primary" id="download" disabled>Download candidate PNG</button></div>
+<p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>
+<p class="muted">Temporary session, no automatic save. Exact seeded straight RGBA is retained where displayed pixels remain unchanged. Save a draft PNG to reopen and continue painting, or download a validated candidate before closing. Paint and erase only the active raster; guides and original source remain separate.</p></section>
+<aside class="panel"><h2>Brush &amp; guides</h2>
+<label class="field">Width <span id="size-label">8 px</span><input id="size" type="range" min="1" max="96" value="8"></label>
+<label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>
+<p><label><input id="pressure" type="checkbox" checked> Pen pressure when available</label></p>
+<p><label><input id="previous" type="checkbox" checked> Previous onion (blue)</label></p>
+<p><label><input id="following" type="checkbox" checked> Following onion (pink)</label></p>
+<p><label><input id="pin-guides" type="checkbox" checked> Registration crosshairs</label></p>
+<ul id="pin-list"></ul>
+<h3>Start from a drawing</h3><div class="toolbar"><button id="seed-current" disabled>Current</button><button id="seed-previous" disabled>Previous</button><button id="seed-following" disabled>Following</button><button id="seed-blank" disabled>Blank</button></div>
+<small>Seeding replaces editable pixels, but can be undone. Existing cels are references, not automatically approved new artwork.</small><label class="field">Reopen registered RGBA8 PNG <input id="reopen" type="file" accept="image/png" disabled></label>
+<h3>Prepared project context</h3><img id="context" class="context" alt="Actual prepared surrounding project frames"><small>Archived source frames; preview of painted artwork in the scene requires the existing guarded project-cel plan.</small>
+</aside></main>
+"""
+
+
+def _csp(script=None):
+    def digest(s):
+        return base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
+    js = "'none'" if script is None else "'sha256-" + digest(script) + "'"
+    return ("default-src 'none'; script-src " + js + "; style-src 'sha256-" + digest(CSS) +
+            "'; img-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'")
+
+
+def _head(title, script=None):
+    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta http-equiv="Content-Security-Policy" content="' + html.escape(_csp(script), quote=True) + '">'
+            "<title>" + html.escape(title) + "</title><style>" + CSS + "</style></head><body>")
+
+
+def page(data):
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    return (_head("Animei native cel painter", SCRIPT) + BODY +
+            '<script type="application/json" id="painter-data">' + payload + "</script><script>" + SCRIPT +
+            "</script></body></html>")
+
+
+def index_page(entries, hand, shot, interval):
+    links = "".join('<a class="track" href="' + html.escape(e["file"], quote=True) + '">' +
+                    html.escape(e["layer"]) + " · " + html.escape(e["candidate"]) + " · " +
+                    " × ".join(map(str, e["size"])) + " pixels</a>" for e in entries)
+    return (_head("Animei native painter tracks") +
+            '<header><div class="badge">Animei / artist painter</div><h1>Paint registered cels</h1><p>' +
+            html.escape(shot) + " · project [" + ", ".join(map(str, interval)) +
+            ")</p><small class=\"meta\">Handoff " + hand + "</small></header><main>" +
+            "<p>Open each drawing, paint with native local coordinates, and download its numbered transparent PNG. "
+            "Place all numbered PNGs in a separate drawings folder. Download each before returning to this index; "
+            "there is no automatic save or project mutation.</p>" + links +
+            "<p>Run the existing project-cel plan to inspect the actual composed result before explicit approval.</p></main></body></html>")

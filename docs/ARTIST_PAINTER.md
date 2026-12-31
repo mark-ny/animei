@@ -1,0 +1,178 @@
+# Native registered-cel painter: draw, save, reopen, review
+
+The **Artist Painter** is a small offline raster authoring tool for the
+existing [registered project cel workflow](PROJECT_CELS.md). It is intended
+for a lightweight local workstation: use your browser to paint an actual
+registered transparent cel, without installing a separate painting app or
+running a web server. It does **not** replace a full studio drawing editor.
+The original prepared ORA handoff remains available for Krita or a different
+local artwork editor.
+
+## Select, prepare, paint
+
+Use [Artist Workspace](ARTIST_WORKSPACE.md) to choose a supported standalone
+held-cel track, exact project-frame interval and explicit solid registration
+pins. Prepare the downloaded request as usual:
+
+```sh
+python -m anime_engine.artist_workspace prepare project.json artist-request.json --out pass
+python -m anime_engine.artist_painter project.json pass/request.json pass/handoff --out painter
+```
+
+Open **painter/index.html** locally in a modern browser supporting Canvas 2D,
+Pointer Events, Blob downloads, and CompressionStream/DecompressionStream.
+The index links to one isolated editor per selected drawing, with its exact
+native local size and numbered candidate name. The command checks the prepared
+handoff against a validated local project snapshot and exact source request;
+the original source closure and archived handoff are checked again before
+publishing the fresh local output directory. No source file is modified.
+
+Each editor opens with the current registered drawing as its editable raster:
+
+- Paint with a round brush or eraser, adjustable native-pixel width and opacity.
+  Pen pressure varies width when the device actually supplies it. Pointer
+  coordinates account for canvas display scaling. Mouse, touch and pen are
+  handled by pointer events; canceled strokes restore their previous state.
+- Select an ink color or sample a color from the artwork itself. Use **B**, **E**,
+  **I** for brush, eraser, picker; **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** or
+  **Ctrl/Cmd+Y** for undo/redo. Buttons also provide undo/redo.
+- Toggle blue and pink previous/following onion silhouettes and registration
+  crosshairs independently. These live on different canvas backing stores;
+  none can become part of the downloaded artwork. The prepared native project
+  context remains visible.
+- Fit, 150%, 200% or 300% display zoom; scroll the drawing surface to inspect
+  details. Native dimensions never change with zoom. Choose the current,
+  previous, following or blank drawing as an explicit, undoable seed.
+- **Save draft PNG** to download unfinished work as `01-draft.png`, even
+  when it is missing registration pins. Reopen a matching single-frame,
+  non-interlaced 8-bit RGBA PNG through the local file picker; this is
+  undoable. No automatic storage, upload or source mutation.
+- **Download candidate PNG** exports only artwork as `01.png` (or the exact
+  numbered name for the selected layer). It checks transparent background,
+  solid ink, solid 3×3 registration neighborhoods and obvious duplicate
+  previous/current/following artwork. The authoritative plan still checks the
+  entire source drawing bank, exact project timeline and actual native effect.
+
+Canvas displays internally premultiplied alpha, which may round low-alpha
+RGB on normal PNG export. Animei instead decodes the exact straight-RGBA
+seed, compares each displayed pixel to its seeded displayed value and restores
+the exact original RGBA for every unchanged displayed pixel. The output is a
+new bounded, losslessly compressed true RGBA8 PNG. Edited pixels are the
+actual brush raster, not a guessed redraw; unchanged straight-RGBA edge and
+transparent colors are preserved. The same mechanism applies to a reopened
+RGBA8 draft. Browser rasterization of new strokes can vary by implementation.
+Do not regard a downloaded candidate as an approved edit.
+
+Work is temporary inside the open page. Save each layer's draft or candidate
+before closing or selecting another track. The browser may rename a duplicate
+download; explicitly name the reviewed files `01.png`, `02.png`, etc. in a
+new, separate **drawings** folder as required by the handoff.
+
+## Review the actual scene and explicitly approve
+
+```sh
+python -m anime_engine.project_cels plan project.json pass/request.json pass/handoff drawings --out review
+python -m anime_engine.artist_workspace review review --out visual-review
+# Inspect visual-review/index.html and actual native review PNGs.
+python -m anime_engine.project_cels apply project.json pass/request.json pass/handoff drawings review \
+  --accept EXACT_PLAN_SHA256 --out revised
+python -m anime_engine.shot_replace verify revised
+```
+
+The live paint canvas shows **local drawing coordinates**, not a live
+rendered composition. The project planner evaluates every selected frame and
+neighbors and isolates the intended shot only after exact explicit approval.
+No pose, camera, other source timeline or recording is changed by this
+authoring path. Revision and visual acceptance remain separate from painting.
+
+## Original native demonstration
+
+The published original courier portrait is an independent stylized 1080×1920
+24 fps silent artwork example. Build it from the supplied original recipes
+without a separate ORA batch (the later project-cel preparation will create
+the exact needed guide):
+
+```sh
+python -c 'from examples.courier_reaction_portrait import build; build("reaction", with_handoff=False)'
+```
+
+Create `request.json`:
+
+```json
+{"version":1,"shot":"reaction","start":37,"end":39,"layers":[{"layer":"eyes-art","pins":[{"id":"near-lid-anchor","point":[101,97]},{"id":"far-lid-anchor","point":[295,105]}]}]}
+```
+
+```sh
+python -m anime_engine.project_cels prepare reaction/project.json request.json --out handoff
+python -m anime_engine.artist_painter reaction/project.json request.json handoff --out painter
+mkdir drawings
+```
+
+Open `painter/01.html`, fit or zoom the local 415×185 eye artwork,
+and draw a restrained warm eye catchlight and cooler iris accents for the
+lower-half-lid pose. Save a draft if needed, then export a valid PNG into
+`drawings/01.png`. Use the guarded plan/apply sequence above with
+`reaction/project.json request.json handoff drawings`.
+
+For an exact independently reproducible **test-backend** exercise, the
+optional Node `@napi-rs/canvas` module can exercise the same generated
+pointer handlers, actual Canvas raster and native PNG writer without a
+browser UI. This is not a runtime requirement for the HTML tool.
+Save the following trusted test recipe into `brush-recipe.json`:
+
+```json
+[
+ {"kind":"paint","color":"#DFAB72","size":3,"points":[[149.5,90.5],[151.5,91.0],[153.0,91.0]]},
+ {"kind":"paint","color":"#FAE4B7","size":2,"points":[[150.0,90.5],[151.5,90.5]]},
+ {"kind":"paint","color":"#91A99F","size":2,"points":[[166.5,97.0],[165.5,98.5],[164.5,99.0]]},
+ {"kind":"paint","color":"#E0AC72","size":2,"points":[[314.0,98.5],[315.5,99.0]]},
+ {"kind":"paint","color":"#FAE4B7","size":1,"points":[[314.5,98.5]]},
+ {"kind":"paint","color":"#91A99F","size":1,"points":[[323.0,105.0],[322.5,106.0]]}
+]
+```
+
+```sh
+PYTHONPATH=tests:. python -c 'from test_artist_painter import native_handler; native_handler("painter/01.html", "drawings/01.png", "recipe", "brush-recipe.json")'
+python -m anime_engine.project_cels plan reaction/project.json request.json handoff drawings --out review
+```
+
+This test used real native raster operations on the existing authored eye
+artwork and changed 58 actual straight-RGBA local pixels (the two small
+catchlight groups; all untouched pixels exact). Two intentionally touched
+edge samples changed alpha by at most two units. The exact native
+project-review interval comprises frames 36, 37, 38 and 39; only frames
+37–38 visibly change. The proof is deliberately a small artist finishing
+pass through the actual drawing interface, not a new major character acting
+sequence, a quality score, or a human visual acceptance claim.
+
+## Bounds, safety, and remaining limitations
+
+The current source guard allows one to four registered standalone held-cel
+layers, at most four million combined local pixels and a short bounded
+project hold. Each page is self-contained, capped at 24 MiB, with 80 MiB
+aggregate page budget. Local PNGs are at most 32 MiB, matching the exact
+registered dimensions; the import checks PNG structure, CRCs, color format,
+rejects animation and bounds decompression to the exact scanline allocation.
+Undo history is capped at 24 snapshots and a conservative 48 MiB nominal
+history allowance (at least one local state). This is not a guarantee on total
+browser RAM, decode allocations or a different workstation; use the existing
+ORA editor route if the page or a normal browser's resources are insufficient.
+
+Project source names and metadata are inert escaped JSON, labels use DOM text,
+and script/CSS hashes with a restrictive content-security policy allow only
+the embedded source images and user-selected local Blob decoding. No network,
+external script, form action, model or cloud service is invoked. Output
+contains actual original reference art, so keep private character work
+private. Nothing is uploaded or applied automatically.
+
+The native painter is intentionally a small brush/eraser cel tool, not a
+layered brush system, animation timeline, deformable mesh editor or full
+Krita replacement. It has no stroke smoothing, selection tools, editable
+vector paths or full-project live composition. Tests include actual generated
+event handlers with the real Node Canvas raster backend, exact untouched
+straight-RGBA checks, draft reopen, erasure, undo/redo, invalid file and
+registration rejection, actual candidate PNGs, and guarded native
+plan/apply to a new project copy. The browser DOM is simulated; actual browser
+GUI layout, browser-specific stylus/touch behavior, and real human artist
+acceptance are not yet verified. The ordinary Python source/guard tests do
+not require Node or the optional Canvas module.

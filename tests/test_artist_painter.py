@@ -1,0 +1,267 @@
+"""Guarded paint handoff and actual generated pointer-event tests on a native Canvas backend.
+
+The optional Node @napi-rs/canvas path exercises real raster operations/PNG
+encoding with a small DOM adapter, not actual browser layout or input devices.
+"""
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+from anime_engine import artist_painter, project_cels, shot_replace
+from anime_engine.artist_painter_ui import page, CSS, SCRIPT
+from anime_engine.project_history import _digest
+from anime_engine.timeline import Project
+
+HARNESS = r"""
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict"),crypto=require("node:crypto");
+const {createCanvas,Image}=require("@napi-rs/canvas");
+const [path,out,mode,recipePath,expected]=process.argv.slice(1),html=fs.readFileSync(path,"utf8");
+const dataText=html.match(/<script type="application\/json" id="painter-data">([\s\S]*?)<\/script>/)[1],d=JSON.parse(dataText);
+const script=html.match(/<\/script><script>([\s\S]*?)<\/script>/)[1];
+assert.equal(crypto.createHash("sha256").update(script).digest("hex"),expected);
+const ids=new Map(),urls=new Map();let download=null;
+class Element{
+ constructor(tag){this.tagName=tag.toUpperCase();this.value="";this.textContent="";this.dataset={};this.events={};this.attrs={};this.checked=false;this.disabled=false;this.children=[];if(tag==="canvas"){this.canvas=createCanvas(1,1);this.capture=null;}}
+ append(...items){this.children.push(...items);}
+ setAttribute(k,v){this.attrs[k]=v;}
+ addEventListener(k,cb){this.events[k]=cb;}
+ emit(k,opts={}){if(this.events[k])return this.events[k]({target:this,preventDefault(){},...opts});}
+ click(){if(this.tagName==="A"&&this.download){download={name:this.download,blob:urls.get(this.href)};return;}if(!this.disabled)return this.emit("click");}
+ set width(x){this.canvas.width=x;}get width(){return this.canvas.width;}
+ set height(x){this.canvas.height=x;}get height(){return this.canvas.height;}
+ getContext(...a){return this.canvas.getContext(...a);}
+ getBoundingClientRect(){return {left:10,top:20,width:this.width*.5,height:this.height*.5};}
+ setPointerCapture(i){this.capture=i;}hasPointerCapture(i){return this.capture===i;}
+ releasePointerCapture(i){this.capture=null;}
+ toBlob(...a){return this.canvas.toBlob(...a);}
+}
+for(const m of html.matchAll(/<([a-z]+)[^>]* id="([^"]+)"[^>]*>/g)){
+ const n=new Element(m[1]);n.value=m[0].match(/\bvalue="([^"]*)"/)?.[1]??"";n.disabled=/\bdisabled\b/.test(m[0]);n.checked=/\bchecked\b/.test(m[0]);ids.set(m[2],n);
+}
+ids.get("painter-data").textContent=dataText;const document={getElementById:id=>{assert(ids.has(id));return ids.get(id);},createElement:tag=>{const n=new Element(tag);
+ // Offscreen reference canvas argument must be the actual native canvas so
+ // CanvasRenderingContext2D.drawImage operates on real raster storage.
+ return tag==="canvas"?n.canvas:n;},addEventListener(){}};
+class LocalImage extends Image {set src(v){if(v.startsWith("blob:")){const b=urls.get(v);b.arrayBuffer().then(raw=>super.src=Buffer.from(raw)).catch(e=>this.onerror(e));}else super.src=v;}}
+ let urlCount=0;
+ const context={document,Image:LocalImage,Blob,atob,CompressionStream,DecompressionStream,console,URL:{createObjectURL:blob=>{const key="blob:"+(++urlCount);urls.set(key,blob);return key;},revokeObjectURL:key=>urls.delete(key)},setTimeout:fn=>fn()};
+const get=id=>document.getElementById(id),art=get("art"),[w,h]=d.entry.size;
+const pixels=()=>Buffer.from(art.getContext("2d").getImageData(0,0,w,h).data);
+const rgba=(x,y)=>Array.from(art.getContext("2d").getImageData(x,y,1,1).data);
+const pointer=(action,x,y,other={})=>art.emit(action,{clientX:10+x*.5,clientY:20+y*.5,pointerId:1,pointerType:"mouse",isPrimary:true,button:0,pressure:.5,...other});
+function stroke(points){pointer("pointerdown",...points[0]);for(const p of points.slice(1))pointer("pointermove",...p);pointer("pointerup",...points.at(-1));}
+function paint(color,width,points){get("brush").click();get("color").value=color;get("size").value=String(width);stroke(points);}
+ async function waitDownload(){for(let i=0;i<100&&!download;i++)await new Promise(r=>global.setTimeout(r,10));assert(download,get("status").textContent);}
+(async()=>{
+ // Napi Image decodes data PNG asynchronously; wait for all original
+ // references to finish before dispatching trusted event handlers.
+ await vm.runInNewContext(script,context,{timeout:10000});
+ assert.equal(get("status").dataset.error,"false",get("status").textContent);
+ assert.equal(get("download").disabled,true);
+ const initial=pixels(),onion=get("onion").getContext("2d"),pinctx=get("pins").getContext("2d");
+ assert(onion.getImageData(0,0,w,h).data.some((v,i)=>i%4===3&&v>0));
+ assert(pinctx.getImageData(0,0,w,h).data.some((v,i)=>i%4===3&&v>0));
+ get("previous").checked=false;get("previous").emit("change");get("following").checked=false;get("following").emit("change");
+ get("pin-guides").checked=false;get("pin-guides").emit("change");
+ assert(onion.getImageData(0,0,w,h).data.every(v=>v===0));
+ assert(pinctx.getImageData(0,0,w,h).data.every(v=>v===0));
+ assert(initial.equals(pixels()),"display overlays changed actual candidate");
+ get("previous").checked=true;get("previous").emit("change");get("following").checked=true;get("following").emit("change");
+ get("pin-guides").checked=true;get("pin-guides").emit("change");
+ if(mode==="small"){
+   // Verify actual brush geometry, erasure, undo, redo, and color pick.
+   paint("#88ccee",3,[[8.5,20.5],[14.5,20.5]]);
+   const painted=pixels();assert(!initial.equals(painted));assert.deepEqual(rgba(12,20),[136,204,238,255]);
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(painted.equals(pixels()));
+   get("pick").click();pointer("pointerdown",12.5,20.5);assert.equal(get("color").value,"#88ccee");assert.equal(get("brush").attrs["aria-pressed"],"true");
+   get("eraser").click();get("size").value="7";stroke([[12.5,20.5]]);
+   assert.equal(rgba(12,20)[3],0);get("undo").click();assert(painted.equals(pixels()));
+   get("brush").click();pointer("pointerdown",8.5,22);pointer("pointermove",15.5,22);pointer("pointercancel",15.5,22);
+   assert(painted.equals(pixels()),"Canceled stroke was retained");
+   // Wipe a required registration pin and require explicit rejection.
+   get("eraser").click();get("size").value="8";const [x,y]=d.pins[0].point;stroke([[x+.5,y+.5]]);
+   await get("download").click();assert.equal(download,null);assert.match(get("status").textContent,/Registration pin/);
+   // Unfinished art can be safely exported under a different draft filename,
+   // then explicitly reopened later without mutating original project.
+   const unfinished=pixels();await get("draft").click();await waitDownload();assert.equal(download.name,""+d.entry.slot+"-draft.png");
+   const draft=download.blob;download=null;get("undo").click();assert(painted.equals(pixels()));
+   get("reopen").files=[draft];await get("reopen").emit("change");assert.equal(get("status").dataset.error,"false",get("status").textContent);
+   assert.equal(rgba(x,y)[3],0);assert(unfinished.equals(pixels()),"draft reopen changed registered work");
+   await get("download").click();assert.equal(download,null);assert.match(get("status").textContent,/Registration pin/);
+   get("undo").click();assert(painted.equals(pixels()));
+   get("reopen").files=[new Blob([createCanvas(3,4).toBuffer("image/png")],{type:"image/png"})];
+   await get("reopen").emit("change");assert.match(get("status").textContent,/exact registered native/);assert(painted.equals(pixels()));
+   const bogus=Buffer.from(await draft.arrayBuffer()),where=bogus.indexOf(Buffer.from("IDAT"));assert(where>0);
+   bogus.write("acTL",where);get("reopen").files=[new Blob([bogus],{type:"image/png"})];await get("reopen").emit("change");
+   assert.match(get("status").textContent,/Animated PNG/);assert(painted.equals(pixels()));
+   // Source-copy seed is not a distinct candidate.
+   get("seed-following").click();await get("download").click();assert.equal(download,null);assert.match(get("status").textContent,/identical/);
+   get("undo").click();assert(painted.equals(pixels()));
+ }else if(mode==="recipe"){
+   const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
+   for(const row of recipe){if(row.kind==="paint")paint(row.color,row.size,row.points);
+     else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
+     else if(row.kind==="seed")get("seed-"+row.role).click();
+     else throw Error("unknown trusted test recipe");}
+ }else throw Error("bad test mode");
+ const expectedPixels=pixels();
+ await get("download").click();
+ await waitDownload();assert.equal(download.name,d.entry.candidate);assert.equal(download.blob.type,"image/png");
+ const data=Buffer.from(await download.blob.arrayBuffer());
+ // Re-decode actual output with the native backend and compare art pixels;
+ // original/tinted guides may be visible but cannot appear in this PNG.
+ const decoded=new Image();await new Promise((resolve,reject)=>{decoded.onload=resolve;decoded.onerror=reject;decoded.src=data;});
+ const c=createCanvas(w,h),cx=c.getContext("2d");cx.drawImage(decoded,0,0);
+ // Native canvas PNG encoding is straight RGBA; premultiply round trips
+ // can change low-alpha RGB by a unit. Alpha, fully opaque ink, and clear
+ // pixels are required exactly, and the native test reports max delta.
+ const bytes=cx.getImageData(0,0,w,h).data;let max=0;
+ for(let i=0;i<bytes.length;i++){if(i%4===3||expectedPixels[i-i%4+3]===255||expectedPixels[i-i%4+3]===0)assert.equal(bytes[i],expectedPixels[i]);max=Math.max(max,Math.abs(bytes[i]-expectedPixels[i]));}
+ assert(max<=3,"PNG decode differs from candidate unexpectedly");
+ fs.writeFileSync(out,data);
+ fs.writeFileSync(out+".json",JSON.stringify({native:[w,h],rgba_sha256:crypto.createHash("sha256").update(expectedPixels).digest("hex"),png_sha256:crypto.createHash("sha256").update(data).digest("hex"),decode_max_delta:max,actual_native_canvas:true,simulated_dom:true,source_overlay_pixels_excluded:true}));
+})().catch(e=>{console.error(e);process.exit(1);});
+"""
+
+
+def native_handler(html, out, mode="small", recipe=None):
+    node = shutil.which("node")
+    if node is None:
+        raise unittest.SkipTest("Node unavailable")
+    try:
+        subprocess.run([node, "-e", "require('@napi-rs/canvas')"], check=True, timeout=20, capture_output=True)
+    except (subprocess.SubprocessError, OSError):
+        raise unittest.SkipTest("optional native Node Canvas unavailable")
+    subprocess.run([node, "-e", HARNESS, str(html), str(out), mode, str(recipe or ""),
+                    hashlib.sha256(SCRIPT.encode()).hexdigest()], check=True, timeout=60)
+
+
+def dump(path, doc):
+    path.write_text(json.dumps(doc))
+
+
+def embedded(path):
+    return json.loads(re.search(r'<script type="application/json" id="painter-data">(.*?)</script>',
+                                path.read_text(), re.S).group(1))
+
+
+class ArtistPainterTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        self.root=Path(tmp.name);self.source=self.root/"source";self.source.mkdir()
+        self.project=self.source/"project.json";self.request=self.root/"request.json"
+        self.handoff=self.root/"handoff";self.target=self.root/"painter"
+        layers=[]
+        for idx,n in enumerate(("eye", "brow")):
+            for pose,x in (("a",4),("b",17)):
+                im=Image.new("RGBA",(24,24));d=ImageDraw.Draw(im)
+                d.rounded_rectangle((3,3,20,17),radius=2,fill="#a56644" if idx==0 else "#456683")
+                d.rectangle((x,18,x+2,21),fill="#ffd7a4");im.putpixel((0,1),(209,33,142,1));im.putpixel((1,1),(105,83,22,13));im.putpixel((22,3),(88,123,14,0));im.save(self.source/f"{n}-{pose}.png")
+            layers.append({"id":n,"cels":[{"t":0,"asset":f"{n}-a.png"},{"t":.6,"asset":f"{n}-b.png"}],
+                           "transform":{"x":idx*26+10,"y":idx*12+5}})
+        dump(self.source/"scene.json",{"version":1,"canvas":{"width":96,"height":80,"fps":10,"duration":1.2},"layers":layers})
+        dump(self.project,{"version":1,"canvas":{"width":96,"height":80,"fps":10},"shots":[
+             {"id":"first","scene":"scene.json","start":0,"end":7},
+             {"id":"edit","scene":"scene.json","start":2,"end":9,"dissolve":2},
+             {"id":"last","scene":"scene.json","start":3,"end":10,"dissolve":2}]})
+        self.req={"version":1,"shot":"edit","start":7,"end":9,"layers":[
+            {"layer":"eye","pins":[{"id":"anchor","point":[11,6]}]},
+            {"layer":"brow","pins":[{"id":"anchor","point":[11,6]}]}]}
+        dump(self.request,self.req)
+
+    def prepare(self):
+        return project_cels.prepare(self.project,self.request,self.handoff)
+
+    def build(self):
+        return artist_painter.build(self.project,self.request,self.handoff,self.target)
+
+    def test_real_paint_png_guarded_project_revision(self):
+        hand=self.prepare()
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        receipt=json.loads(subprocess.check_output([sys.executable,"-m","anime_engine.artist_painter",str(self.project),
+                  str(self.request),str(self.handoff),"--out",str(self.target)]))
+        self.assertEqual(receipt["handoff_sha256"],hand["sha256"])
+        self.assertEqual(receipt["sha256"],_digest({k:v for k,v in receipt.items() if k!="sha256"}))
+        self.assertEqual([x["candidate"] for x in receipt["tracks"]],["01.png","02.png"])
+        drawings=self.root/"drawings";drawings.mkdir()
+        for i,track in enumerate(receipt["tracks"],1):
+            f=self.target/track["file"];data=embedded(f)
+            self.assertEqual(data["entry"]["size"],[24,24])
+            self.assertNotIn(str(self.root),f.read_text())
+            native_handler(f,drawings/track["candidate"])
+            with Image.open(drawings/track["candidate"]) as im:
+                self.assertEqual(im.size,(24,24));self.assertEqual(im.getpixel((12,20)),(136,204,238,255))
+                self.assertEqual(im.getpixel((0,0)),(0,0,0,0))
+                self.assertEqual(im.getpixel((0,1)),(209,33,142,1))
+                self.assertEqual(im.getpixel((1,1)),(105,83,22,13))
+                self.assertEqual(im.getpixel((22,3)),(88,123,14,0))
+            self.assertTrue(json.loads((drawings/(track["candidate"]+".json")).read_text())["source_overlay_pixels_excluded"])
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        self.assertFalse((self.root/"revision").exists())
+        with self.assertRaises(ValueError):
+            project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision","0"*64)
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_single_mode_and_reference_native_size(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        self.prepare();r=self.build()
+        data=embedded(self.target/"01.html")
+        self.assertEqual(len(r["tracks"]),1);self.assertEqual(data["entry"]["layer"],"eye")
+        import io
+        for role, name in data["entry"]["roles"].items():
+            b=base64.b64decode(data["refs"][name].split(",",1)[1])
+            with Image.open(io.BytesIO(b)) as a,Image.open(self.source/name) as b:
+                self.assertEqual(a.tobytes(),b.tobytes(),role)
+
+    def test_stale_and_tampered_inputs_no_partial_output(self):
+        self.prepare()
+        old=self.project.read_bytes();self.project.write_bytes(old+b"\n")
+        with self.assertRaises(ValueError):self.build()
+        self.assertFalse(self.target.exists());self.project.write_bytes(old)
+        guide=self.handoff/"cel/01/onion-skin.ora";guide.write_bytes(guide.read_bytes()+b"bad")
+        with self.assertRaises(ValueError):self.build()
+        self.assertFalse(self.target.exists())
+
+    def test_page_byte_budget_and_exclusive_output(self):
+        self.prepare()
+        with patch.object(artist_painter,"MAX_PAGE",30):
+            with self.assertRaises(ValueError):self.build()
+        self.assertFalse(self.target.exists())
+        self.build()
+        with self.assertRaises(ValueError):self.build()
+
+    def test_hostile_inert_content_csp_source_only_export(self):
+        hostile='</script><script>alert(1)</script><img src="https://example.invalid"> &'
+        out=page({"source":hostile})
+        data=re.search(r'<script type="application/json" id="painter-data">(.*?)</script>',out,re.S).group(1)
+        self.assertEqual(json.loads(data)["source"],hostile);self.assertNotIn("</script>",data)
+        import html
+        csp=html.unescape(re.search(r'Content-Security-Policy" content="([^"]+)"',out).group(1))
+        for n,s in (("script",SCRIPT),("style",CSS)):
+            h=base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()
+            self.assertIn(f"{n}-src 'sha256-{h}'",csp)
+        self.assertIn("connect-src 'none'",csp)
+        self.assertNotRegex(SCRIPT,r"\b(fetch|WebSocket|XMLHttpRequest|eval|Function)\s*\(")
+        self.assertNotIn("innerHTML",SCRIPT)
+        self.assertIn("restoreExact(display)",SCRIPT)
+        self.assertIn("nativePNG(rgba)",SCRIPT)
+        self.assertNotIn("onion.toBlob",SCRIPT)
+
+
+if __name__=="__main__":unittest.main()

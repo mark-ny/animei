@@ -96,6 +96,12 @@ the archived guides. Export transparent `01.png`, `02.png`, etc. in a
 separate drawings directory by hiding the guide and pin layers. The exact
 numbering follows selected layer order in the request.
 
+Alternatively, use the [native offline Artist Painter](ARTIST_PAINTER.md)
+to brush, erase, sample colors, save/reopen drafts and export the exact
+registered candidate PNGs directly in a modern browser without Krita.
+Onion/pin overlays never enter the exported art, and the same guarded review
+and approval below remain mandatory.
+
 ## 3. Preview and review before approval
 
 ```sh

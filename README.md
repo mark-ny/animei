@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.48.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.49.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.49: original Watchtower scene, native cel painting and complete multi-job delivery
+
+- An original four-second three-shot scene links a concentrated gaze, carefully registered button press and changing light to a small expression payoff. Native vertical HD output is reproducible from editable original assets; see `docs/COURIER_WATCHTOWER.md`.
+- Draw or refine native transparent held cels in a small offline brush/eraser editor with onion skins, registration guides, bounded undo/redo and lossless candidate export; review and explicitly approve changes through the existing guarded project workflow. See `docs/ARTIST_PAINTER.md`. Real browser and stylus acceptance remain unverified.
+- Assemble two to six verified contiguous native checkpoint jobs into a single full-project MP4 and exact whole-timeline audio clock, without concatenating compressed chunks. See `docs/FRAME_DELIVERY.md`. Actual 320-frame native proof matched a normal full render byte-for-byte; no universal speed or memory claim.
 
 ## Version 0.48: original profile performance, offline artist workspace and longer resumable rendering
 
