@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.45.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.46.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.46: complete original story, project-wide artist map and bounded mesh rasterization
+
+- Complete the original courier's signal story with a registered wide beacon payoff and held ending. See `docs/COURIER_BEACON_FINALE.md`.
+- Find the exact artwork selected across trimmed shots, inspect reused source drawings and native visual context, and choose the existing guarded artist edit workflow. See `docs/ARTIST_MAP.md`.
+- Opt into bounded mesh rasterization tiles to reduce temporary allocation on large native triangles while preserving exact rendering arithmetic. Default unchanged. See `docs/MESH_RASTER_TILES.md`.
 
 ## Version 0.45: motivated reaction cutaway, coordinated cel authoring and faster dissolves
 

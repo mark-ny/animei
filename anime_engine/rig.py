@@ -48,6 +48,22 @@ def mesh_array(points,name,max_len=2048):
 
 def cross(a,b,c):return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0])
 
+# Limit intermediate barycentric/sample arrays independently of triangle area.
+# This is a scratch-cell budget, not a cap on the destination or texture.
+MESH_TILE_CELLS = 65_536
+
+
+def _raster_tiles(x0, y0, x1, y1, tiled):
+    if not tiled:
+        yield x0, y0, x1, y1
+        return
+    columns = min(MESH_TILE_CELLS, x1-x0)
+    rows = max(1, MESH_TILE_CELLS//columns)
+    for y in range(y0,y1,rows):
+        for x in range(x0,x1,columns):
+            yield x,y,min(x1,x+columns),min(y1,y+rows)
+
+
 class Mesh:
     def __init__(self,d,image,ids,duration):
         self.image=image
@@ -87,6 +103,11 @@ class Mesh:
                 if set(frame)-{"t","value","ease"} or "value" not in frame:fail("morph key requires t,value")
                 translated.append({"t":frame["t"],"opacity":number(frame["value"],"morph value",0,1),"ease":frame.get("ease","smooth")})
             self.morph_tracks[k]=Track({"opacity":0},translated,duration,{"opacity":0})
+        # Optional bounded work tiles preserve the original texture, triangle
+        # order and exact interpolation; the legacy path stays the default.
+        tile_mode=os.environ.get("ANIMEI_MESH_RASTER_TILES","0")
+        if tile_mode not in ("0","1"):fail("ANIMEI_MESH_RASTER_TILES must be 0 or 1")
+        self._raster_tiled=tile_mode=="1"
         self._texture=None
         self._texture_origin=(0,0)
         # Source vertices remain in the full registered artwork coordinate
@@ -162,32 +183,36 @@ class Mesh:
             x0=max(left,math.floor(min(x for x,y in d)));x1=min(right,math.ceil(max(x for x,y in d)))
             y0=max(top,math.floor(min(y for x,y in d)));y1=min(bottom,math.ceil(max(y for x,y in d)))
             if x1<=x0 or y1<=y0:continue
-            yy,xx=np.ogrid[y0+.5:y1+.5:1,x0+.5:x1+.5:1]
-            a,b,c=d
-            u=((b[0]-xx)*(c[1]-yy)-(b[1]-yy)*(c[0]-xx))/denom
-            v=((c[0]-xx)*(a[1]-yy)-(c[1]-yy)*(a[0]-xx))/denom
-            q=1-u-v
-            area=covered[y0-top:y1-top,x0-left:x1-left]
-            mask=(u>=-1e-8)&(v>=-1e-8)&(q>=-1e-8)&~area
-            if not np.any(mask):continue
-            sx=(u*s[0][0]+v*s[1][0]+q*s[2][0])[mask]-.5
-            sy=(u*s[0][1]+v*s[1][1]+q*s[2][1])[mask]-.5
-            sx=np.clip(sx,0,tw-1);sy=np.clip(sy,0,th-1)
-            ix=np.floor(sx).astype(int);iy=np.floor(sy).astype(int)
-            fx=(sx-ix)[:,None];fy=(sy-iy)[:,None];nx=np.minimum(ix+1,tw-1);ny=np.minimum(iy+1,th-1)
-            # Keep all source clipping, floors and interpolation fractions
-            # in original full-image coordinates. Translate integer indices
-            # only after those computations, never the floating samples.
-            # A guard retains exact legacy behavior if a future unusual
-            # numerical edge case leaves the conservative sampling window.
-            if cropped and (int(ix.min())<tex_left or int(iy.min())<tex_top or
-                    int(nx.max())>=tex_left+tex.shape[1] or int(ny.max())>=tex_top+tex.shape[0]):
-                self._prepare_texture(np,full=True)
-                tex=self._texture;tex_left=tex_top=0;cropped=False
-            if cropped:
-                ix=ix-tex_left;nx=nx-tex_left;iy=iy-tex_top;ny=ny-tex_top
-            rgba=(tex[iy,ix]*(1-fx)*(1-fy)+tex[iy,nx]*fx*(1-fy)+tex[ny,ix]*(1-fx)*fy+tex[ny,nx]*fx*fy)
-            a=rgba[:,3:4];rgb=np.divide(rgba[:,:3],a,out=np.zeros_like(rgba[:,:3]),where=a>1e-7)
-            pixels=np.clip(np.rint(np.concatenate([rgb,a*opacity],axis=1)*255),0,255).astype(np.uint8)
-            region=image[y0-top:y1-top,x0-left:x1-left,:];region[mask]=pixels;area[mask]=True
+            # Tiles have disjoint integer destination cells. Every cell sees
+            # the same triangle in the same order, pixel centers, float64
+            # expressions, hidden-RGB handling and rounding as before.
+            for tx0,ty0,tx1,ty1 in _raster_tiles(x0,y0,x1,y1,self._raster_tiled):
+                yy,xx=np.ogrid[ty0+.5:ty1+.5:1,tx0+.5:tx1+.5:1]
+                a,b,c=d
+                u=((b[0]-xx)*(c[1]-yy)-(b[1]-yy)*(c[0]-xx))/denom
+                v=((c[0]-xx)*(a[1]-yy)-(c[1]-yy)*(a[0]-xx))/denom
+                q=1-u-v
+                area=covered[ty0-top:ty1-top,tx0-left:tx1-left]
+                mask=(u>=-1e-8)&(v>=-1e-8)&(q>=-1e-8)&~area
+                if not np.any(mask):continue
+                sx=(u*s[0][0]+v*s[1][0]+q*s[2][0])[mask]-.5
+                sy=(u*s[0][1]+v*s[1][1]+q*s[2][1])[mask]-.5
+                sx=np.clip(sx,0,tw-1);sy=np.clip(sy,0,th-1)
+                ix=np.floor(sx).astype(int);iy=np.floor(sy).astype(int)
+                fx=(sx-ix)[:,None];fy=(sy-iy)[:,None];nx=np.minimum(ix+1,tw-1);ny=np.minimum(iy+1,th-1)
+                # Keep all source clipping, floors and interpolation fractions
+                # in original full-image coordinates. Translate integer indices
+                # only after those computations, never the floating samples.
+                # A guard retains exact legacy behavior if a future unusual
+                # numerical edge case leaves the conservative sampling window.
+                if cropped and (int(ix.min())<tex_left or int(iy.min())<tex_top or
+                        int(nx.max())>=tex_left+tex.shape[1] or int(ny.max())>=tex_top+tex.shape[0]):
+                    self._prepare_texture(np,full=True)
+                    tex=self._texture;tex_left=tex_top=0;cropped=False
+                if cropped:
+                    ix=ix-tex_left;nx=nx-tex_left;iy=iy-tex_top;ny=ny-tex_top
+                rgba=(tex[iy,ix]*(1-fx)*(1-fy)+tex[iy,nx]*fx*(1-fy)+tex[ny,ix]*(1-fx)*fy+tex[ny,nx]*fx*fy)
+                a=rgba[:,3:4];rgb=np.divide(rgba[:,:3],a,out=np.zeros_like(rgba[:,:3]),where=a>1e-7)
+                pixels=np.clip(np.rint(np.concatenate([rgb,a*opacity],axis=1)*255),0,255).astype(np.uint8)
+                region=image[ty0-top:ty1-top,tx0-left:tx1-left,:];region[mask]=pixels;area[mask]=True
         return Image.fromarray(image,"RGBA"),(left,top)
