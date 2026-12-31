@@ -1530,3 +1530,33 @@ frame coverage by verified inserted zero PCM may be corrected automatically
 to X; a partially overlapping edge frame remains as recognized. This is
 tested, and the exact baseline, corrections and source metadata are retained.
 Never invent a closure merely to make the animation appear more accurate.
+
+### Continuous turn during the courier's spoken decision
+
+The two-shot spoken diagnostic above deliberately cuts to a new portrait.
+The follow-up instead uses four independently inked head orientations within
+one continuous camera shot. Its two intermediate banks are not face crossfades,
+generated motion, or a rotated endpoint sprite. Each bank includes its
+own registered eyes, brows and resting mouth. The original two-speaking-pose
+A–H/X banks are preserved. One atomic linked face exposure changes all four
+parts together. A blink and anticipation overlap the brief authored turn.
+
+```sh
+PYTHONPATH=. python examples/courier_continuous_turn_demo.py \
+  /path/to/courier-dialogue-scene.json /path/to/new-proof \
+  --rhubarb /path/to/rhubarb
+python -m anime_engine render-project /path/to/new-proof/project.json \
+  --out /path/to/new-proof/continuous-turn.mp4 --cache-mib 0
+python -m anime_engine verify-project /path/to/new-proof/project.json \
+  /path/to/new-proof/continuous-turn.mp4
+```
+
+Use the augmented courier-turn fixture with exact endpoint art and intermediate
+banks. The source audio and actual Rhubarb cue SHA must equal the previous
+diagnostic; if the local synthesizer/recognizer differs, this authored timing
+recipe refuses to silently adapt. Intermediate head frames 50–55 must occur
+within verified inserted zero PCM and use X, not a speaking drawing. Tests
+reject mismatched banks and unverified/speaking intermediate exposure. The
+camera has a continuous slow push; the single-shot project never cuts or
+crossfades. This is limited cel animation with discrete hand-authored
+drawings, not optical/3D head rotation or an automatic full-motion system.

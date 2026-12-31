@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.33.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.34.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.34: continuous registered head turn and guarded audio edits
+
+- Add two independently inked matched head orientations, with registered blink, brow and rest-mouth artwork. A single-shot synthetic dialogue example replaces the previous hard cut with a discrete cel head turn through the silent pause, preserving the exact original audio and recognized mouth timing. This is an authored limited-animation example, not automatic fluid 3D or production-quality animation. See `docs/COURIER_TURN_PORTRAIT.md` and `docs/ACTING.md`.
+- Plan explicit edits to existing PCM clip timing, fades and gain. Audition before/after lossless PCM and sample changes, then apply a checksum-bound request to a fresh independently copied project; all visual shot data and source recordings remain unchanged. Verify the revised closure and replay both auditions. This does not automatically fix lip-sync after retiming. See `docs/AUDIO_EDIT.md`.
 
 ## Version 0.33: expressive courier dialogue and measured local preview resources
 
