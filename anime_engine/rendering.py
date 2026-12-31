@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from hashlib import sha256
 from fractions import Fraction
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -47,6 +48,11 @@ class PatchCache:
         if policy not in ("0", "1"):
             fail("ANIMEI_CACHE_SCAN_RESISTANT must be 0 or 1")
         self.scan_resistant = policy == "1"
+        opaque_mode = os.environ.get("ANIMEI_OPAQUE_AFFINE_RGB", "0")
+        if opaque_mode not in ("0", "1"):
+            fail("ANIMEI_OPAQUE_AFFINE_RGB must be 0 or 1")
+        self.opaque_affine_rgb = opaque_mode == "1"
+        self.opaque_affine_rgb_transforms = self.opaque_affine_rgb_hits = 0
         self.source_clock = 0
         # One timestamp per resident source; no growing history or extra pixel pool.
         self.source_touches = {}
@@ -173,6 +179,34 @@ class PatchCache:
         x, y = int(e), int(f)
         return (x, y, x + size[0], y + size[1])
 
+    @staticmethod
+    def _interior_affine(source_size, size, affine):
+        """Conservatively guarantee the inverse map samples inside the image.
+
+        For an affine map the extrema over destination pixel centers occur
+        at four corners. Restrict coefficients and insist on an interior
+        quarter-pixel margin, far larger than rounding error on the allowed
+        canvas. Near-boundary, nonfinite, ill-scaled and outside samples
+        deliberately retain Pillow's established premultiplied RGBA path.
+        Pillow bicubic extends edge pixels, so a fully opaque source yields
+        opaque samples throughout this interior map.
+        """
+        w,h = size
+        sw,sh = source_size
+        if not 1 <= w <= 3840 or not 1 <= h <= 3840:
+            return False
+        a,c,e,b,d,f = affine
+        if (not all(math.isfinite(v) for v in affine) or
+                max(abs(a),abs(b),abs(c),abs(d)) > 32 or
+                max(abs(e),abs(f)) > 8192):
+            return False
+        for x in (.5,w-.5):
+            for y in (.5,h-.5):
+                sx,sy = a*x+c*y+e,b*x+d*y+f
+                if not .25 <= sx <= sw-.25 or not .25 <= sy <= sh-.25:
+                    return False
+        return True
+
     def transform(self, source, size, affine):
         # Pillow's RGBA bicubic path transforms premultiplied RGBa, then
         # converts back. Cache that same intermediate, no changed resampler.
@@ -185,14 +219,25 @@ class PatchCache:
                 # full-image conversion even for oversize backgrounds.
                 self.opaque_crops += 1
                 return source.crop(crop)
+        # RGB bicubic uses Pillow's same channel interpolation as RGBa.
+        # For a fully opaque source and guaranteed in-bounds pixel centers,
+        # the fourth channel is constant 255 throughout the transform;
+        # expanding the RGB result back to RGBA is exact. Do not use this
+        # for external mutable buffers, opacity masks, or outside fill.
+        rgb_fast = (crop is None and self.opaque_affine_rgb and
+                    id(source) in getattr(self.scene, "bboxes", {}) and
+                    source.mode == "RGBA" and
+                    self._interior_affine(source.size,size,affine) and
+                    self._opaque(source))
         # Window only a retained immutable source in the currently bound
         # opt-in Scene. The Scene owns the alpha bbox and source identity;
         # direct cache callers and legacy/default scenes do not crop.
         box = None
-        if getattr(self.scene,"_affine_window",False):
+        if not rgb_fast and getattr(self.scene,"_affine_window",False):
             from .affine import source_window
             box = source_window(source,self.scene.bboxes.get(id(source)))
-        key = ("source",id(source)) if box is None else ("source",id(source),box)
+        key = (("source",id(source),"opaque-rgb") if rgb_fast else
+               ("source",id(source)) if box is None else ("source",id(source),box))
         managed = self.scan_resistant and self.scene is not None and id(source) in getattr(self.scene, "bboxes", {})
         if managed:
             self.source_clock += 1
@@ -204,17 +249,19 @@ class PatchCache:
             self.source_pixels_converted+=pixels
             self.source_pixels_avoided+=source.width*source.height-pixels
             if box is not None:self.source_window_conversions+=1
-            premul = sampled.convert("RGBa")
+            premul = sampled.convert("RGB" if rgb_fast else "RGBa")
             self._put(key, premul, premul)
         else:
             self.source_hits += 1
             if box is not None:self.source_window_hits+=1
+            if rgb_fast:self.opaque_affine_rgb_hits+=1
         if managed and key in self.entries:
             self.source_touches[key] = self.source_clock
         if crop is not None:
             # Keep the exact premultiply/unpremultiply rounding for
             # translucent artwork; never crop straight RGBA in this case.
             return premul.crop(crop).convert("RGBA")
+        if rgb_fast:self.opaque_affine_rgb_transforms+=1
         return premul.transform(size, Image.Transform.AFFINE, affine,
                                 Image.Resampling.BICUBIC).convert("RGBA")
 
@@ -234,6 +281,9 @@ class PatchCache:
                     integer_crops=self.integer_crops, opaque_crops=self.opaque_crops,
                     opacity_checks=self.opacity_checks, opacity_keys=len(self.opaque_sources),
                     scan_resistant=self.scan_resistant,
+                    opaque_affine_rgb=self.opaque_affine_rgb,
+                    opaque_affine_rgb_transforms=self.opaque_affine_rgb_transforms,
+                    opaque_affine_rgb_hits=self.opaque_affine_rgb_hits,
                     source_pressure_bypasses=self.source_pressure_bypasses,
                     patch_pressure_bypasses=self.patch_pressure_bypasses,
                     source_protection_keys=len(self.source_touches))
