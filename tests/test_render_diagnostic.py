@@ -56,7 +56,8 @@ class MonitorTests(unittest.TestCase):
                 for _ in range(20):
                     try:
                         state=Path(f'/proc/{cid}/stat').read_text().rsplit(')',1)[1].split()[0]
-                    except FileNotFoundError:
+                    except (FileNotFoundError, ProcessLookupError):
+                        # Linux procfs can disappear after open but before read.
                         break
                     if state in ('Z','X'):
                         break

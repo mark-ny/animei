@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.41.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.42.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.42: authored hand-release in-betweens and complete render equivalence
+
+- Refine the native 5× placement insert with five independently authored hand cels rather than an abrupt pinch/open swap. Held finger contact, release timing, original wrist/sleeve movement, prop seat and cuts remain registered. Editable art includes distinct fingers and lighting masks; a stylized limited-animation example, not automatic anatomy. See `docs/COURIER_RELEASE_EXPOSURES.md` and `docs/COURIER_PLACEMENT_HAND_BANK.md`.
+- Compare two complete bounded local project MP4s using independent full RGB24/PCM16 decoding, exact frame-clock verification and per-frame mismatch reports. All 120 frames of the native observatory baseline and two optional window-mode renders decode identically in the tested workload. Measured lower Python worker RSS does not establish a universal speed or system memory guarantee. See `docs/RENDER_EQUIVALENCE.md`.
 
 ## Version 0.41: match-on-action placement insert, detailed grip art and native cache profiling
 
