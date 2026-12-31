@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.32.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.33.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It does not invent production-quality character drawings automatically, and now supports 2D mesh deformation and joint control but does not yet have a brush GUI, full frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.33: expressive courier dialogue and measured local preview resources
+
+- Independently registered original courier portraits in two orientations, with expressive eye/brow banks, nine distinct mouth shapes per pose, native weighted sleeves and a pinned capsule. The five-second synthetic spoken diagnostic uses locally recognized Rhubarb cues, authored phrase-linked gestures and a blink-masked cut. This demonstrates a working lip-sync and acting workflow, not validated human-speech accuracy or studio-quality art. See `docs/COURIER_DIALOGUE_PORTRAIT.md` and `docs/ACTING.md`.
+- Run a bounded actual local Linux project preview through native scene composition, encoding and independent full decode, while sampling worker and subprocess RSS and recording cumulative CPU usage. The exact source interval and audio alignment are verified; an optional sampled resource threshold and wall timeout stop the process group without publishing incomplete outputs. These are observed measurements, not a hard memory limit or another machine's performance guarantee. See `docs/RENDER_DIAGNOSTIC.md`.
 
 ## Version 0.32: refined retrieval posture and consecutive-frame motion review
 

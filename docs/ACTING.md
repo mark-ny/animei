@@ -1500,3 +1500,33 @@ Compare the original and refined native decoded shots at matched
 source frame indices to evaluate posture and contact. The revised
 trajectory is an intentional new authored performance, not a
 same-pose pixel A/B test of art alone.
+
+### Courier's spoken decision (original local synthetic diagnostic)
+
+The follow-up to the grounded retrieval uses the new original courier portrait
+fixture, two independently drawn face orientations and an editable two-shot
+project with one frame-authoritative audio master. The dialogue is original:
+"That is the signal. We can move." FLITE's local `slt` diagnostic voice is
+synthetic, not a performer. The explicitly supplied pinned Rhubarb 1.14.0
+binary (SHA-256 verified by the example) performs recognition locally. It is
+not a claim of human-quality acting or phonetic accuracy.
+
+```sh
+PYTHONPATH=. python examples/courier_signal_dialogue_demo.py \
+  /path/to/courier-dialogue-scene.json /path/to/new-proof \
+  --rhubarb /path/to/rhubarb
+python -m anime_engine render-project /path/to/new-proof/project.json \
+  --out /path/to/new-proof/signal.mp4 --cache-mib 0
+python -m anime_engine verify-project /path/to/new-proof/project.json \
+  /path/to/new-proof/signal.mp4
+```
+
+The generated dialogue annotation records the explicitly concatenated source
+phrase sample ranges, not guessed word boundaries. The middle silent beat
+allows a blink-masked cut to the front pose. Each shot uses the same full
+source clock, preserves pose-specific registered crop offsets, and bakes
+A–H/X selections to ordinary editable cels. Only intervals with complete
+frame coverage by verified inserted zero PCM may be corrected automatically
+to X; a partially overlapping edge frame remains as recognized. This is
+tested, and the exact baseline, corrections and source metadata are retained.
+Never invent a closure merely to make the animation appear more accurate.
