@@ -6,7 +6,6 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import importlib.metadata
-import io
 import json
 import os
 from pathlib import Path
@@ -17,11 +16,10 @@ import sys
 import tempfile
 
 import PIL
-from PIL import Image
 
 from .audio_edit import _revision
 from .core import fail,integer
-from .png_sequence import (_canonical_existing,_new_directory,_write_png,_decoded_png,_rgba_hash,
+from .png_sequence import (_canonical_existing,_new_directory,_write_png,_decoded_png,_decoded_png_image,_rgba_hash,
                            MAX_FRAMES)
 from .preview import PreviewRange
 from .project_bundle import _rename_noreplace,_open_contained,_fdstamp,_transfer
@@ -357,25 +355,13 @@ class PreparedRange(PreviewRange):
         row=self.records[index];name=_frame_dir(index);meta=row['png']
         current,_=_read(self.root,name+'/'+RECORD,MAX_RECEIPT_BYTES)
         if current!=row:fail('cached frame receipt changed during export')
-        # Decode the same bounded bytes whose encoded checksum is checked,
-        # then independently verify their exact RGBA before returning.
-        with _open_contained(self.root,name+'/'+PNG) as stream:
-            before=_fdstamp(stream)
-            if before[2]!=meta['bytes']:
-                fail('cached PNG changed during export')
-            payload=stream.read(meta['bytes']+1)
-            if _fdstamp(stream)!=before:
-                fail('cached PNG changed during export')
-        if len(payload)!=meta['bytes'] or hashlib.sha256(payload).hexdigest()!=meta['png_sha256']:
-            fail('cached PNG changed during export')
-        with Image.open(io.BytesIO(payload)) as image:
-            if image.format!='PNG' or image.mode!='RGBA' or image.size!=self.size or getattr(image,'n_frames',1)!=1:
-                fail('cached PNG format changed during export')
-            image.load()
-            if (_rgba_hash(image)!=meta['rgba_sha256'] or
-                    list(image.getchannel("A").getextrema())!=meta['alpha_extrema']):
-                fail('cached PNG pixels changed during export')
-            result=image.copy()
+        # Share the bounded private PNG snapshot verifier with prepare/status.
+        # The preflight receipt is checked before pixel decoding, and the
+        # returned fully loaded raster is new and owned by this invocation.
+        # A second full native RGBA copy and whole encoded bytes buffer are
+        # unnecessary. The ordered count advances only after all checks.
+        _, result = _decoded_png_image(self.root,name+'/'+PNG,self.size,
+                                       meta['bytes'],expected=meta)
         self._decoded_frames+=1
         return result
 

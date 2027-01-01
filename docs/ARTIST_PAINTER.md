@@ -40,6 +40,29 @@ Each editor opens with the current registered drawing as its editable raster:
   handled by pointer events; canceled strokes restore their previous state.
   Translucent opacity is applied once per whole stroke, not per input
   sample; intentionally separate strokes may accumulate.
+- Use **Stroke stabilizer** (0–48 native pixels, default 0) for a steadier
+  outline, hair lock or cloth-fold accent. Unlike an after-the-fact blur,
+  this is a spatial trailing brush: the painted center stays still while
+  the raw pointer moves within the chosen radius, then advances only
+  enough to keep that radius from the pointer. A small outlined ring marks
+  the actual center on a display-only overlay; it never enters the
+  candidate. Start at the desired point, move slowly enough to guide the
+  ring, and lift once the ring reaches the intended end. Pointer release
+  does **not** snap the stroke to the raw endpoint; for an exact immediate
+  end or very small details set 0. A higher radius rounds corners more and
+  may lag behind tight curves. The radius is fixed at pointerdown and is
+  interpreted in native pixels even when the canvas is zoomed. Coalesced
+  pointer samples pass through the same spatial gate. Pen pressure still
+  controls width, including a deliberate pressure increase at a held
+  center; pressure is not predicted or inferred from mouse input. The
+  stabilizer changes the brush/eraser path only, never the marquee, lasso,
+  sampled material or connected fill. Existing soft tip, opacity,
+  silhouette and mask constraints still operate on the resulting mark;
+  cancel restores the previous drawing and undo/redo treats the stroke as
+  one action. No extra raster, timer or queued stroke history is needed.
+  Actual mouse input and narrow-viewport browser export were verified;
+  pen pressure was verified with synthetic pen events on a native Canvas
+  adapter, not with a physical stylus or touchscreen.
 - Set **Tip hardness** anywhere from 0% (fully soft falloff) to 100%
   (the original crisp Canvas brush). Intermediate hardness keeps a small
   full-strength core and smoothly feathers the remaining radius.

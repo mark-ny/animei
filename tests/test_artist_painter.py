@@ -32,7 +32,7 @@ const script=html.match(/<\/script><script>([\s\S]*?)<\/script>/)[1];
 assert.equal(crypto.createHash("sha256").update(script).digest("hex"),expected);
 const ids=new Map(),urls=new Map();let download=null,displayScale=.5,displayLeft=10,displayTop=20;
 class Element{
- constructor(tag){this.tagName=tag.toUpperCase();this.value="";this.textContent="";this.dataset={};this.events={};this.attrs={};this.checked=false;this.disabled=false;this.children=[];if(tag==="canvas"){this.canvas=createCanvas(1,1);this.capture=null;}}
+ constructor(tag){this.tagName=tag.toUpperCase();this.value="";this.textContent="";this.dataset={};this.events={};this.attrs={};this.style={};this.hidden=false;this.checked=false;this.disabled=false;this.children=[];if(tag==="canvas"){this.canvas=createCanvas(1,1);this.capture=null;}}
  append(...items){this.children.push(...items);}
  setAttribute(k,v){this.attrs[k]=v;}
  addEventListener(k,cb){this.events[k]=cb;}
@@ -47,7 +47,7 @@ class Element{
  toBlob(...a){return this.canvas.toBlob(...a);}
 }
 for(const m of html.matchAll(/<([a-z]+)[^>]* id="([^"]+)"[^>]*>/g)){
- const n=new Element(m[1]);n.value=m[0].match(/\bvalue="([^"]*)"/)?.[1]??"";n.disabled=/\bdisabled\b/.test(m[0]);n.checked=/\bchecked\b/.test(m[0]);ids.set(m[2],n);
+ const n=new Element(m[1]);n.value=m[0].match(/\bvalue="([^"]*)"/)?.[1]??"";n.disabled=/\bdisabled\b/.test(m[0]);n.checked=/\bchecked\b/.test(m[0]);n.hidden=/\bhidden\b/.test(m[0]);ids.set(m[2],n);
 }
 ids.get("painter-data").textContent=dataText;const document={getElementById:id=>{assert(ids.has(id));return ids.get(id);},createElement:tag=>{const n=new Element(tag);
  // Offscreen reference canvas argument must be the actual native canvas so
@@ -605,9 +605,81 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    get("undo").click();assert(old.equals(pixels()));
    get("lock-alpha").checked=true;paint("#2878dc",16,[[5.5,10.5],[18.5,10.5]]);
    assert(painted.equals(pixels()),"retrace changed weighted stroke coverage");
+   // A stabilized broad brush still applies frozen fractional material
+   // weights exactly once. The radius only changes the centerline: here
+   // the wide tip covers the entire selected band in both versions.
+   get("undo").click();assert(old.equals(pixels()));get("stabilizer").value="4";
+   paint("#2878dc",16,[[5.5,10.5],[18.5,10.5]]);
+   for(let x=7;x<=11;x++)assert.deepEqual(rgba(x,8),Array.from(painted.subarray((8*w+x)*4,(8*w+x)*4+4)));
+   const stableWeighted=pixels();
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const q=(y*w+x)*4;assert.equal(stableWeighted[q+3],old[q+3]);
+     if(!match(x,y)||!old[q+3]||Math.max(...rgb.map((v,k)=>Math.abs(old[q+k]-v)))>=32)assert.deepEqual(stableWeighted.subarray(q,q+4),old.subarray(q,q+4));
+   }
+   get("undo").click();assert(old.equals(pixels()));get("stabilizer").value="0";get("redo").click();assert(stableWeighted.equals(pixels()));get("undo").click();
+   paint("#2878dc",16,[[5.5,10.5],[18.5,10.5]]);assert(painted.equals(pixels()));
+ }else if(mode==="stabilizer"){
+   const input=get("stabilizer"),guide=get("stabilizer-guide"),center=get("brush-center");
+   const brushCenter=(x,y)=>{
+     assert.equal(guide.hidden,false);
+     assert(Math.abs(parseFloat(center.style.left)*w/100-x)<.0001,center.style.left);
+     assert(Math.abs(parseFloat(center.style.top)*h/100-y)<.0001,center.style.top);
+   };
+   const path=[[4.5,10.5],[5.5,12.5],[6.5,8.5],[12.5,10.5],[20.5,10.5]];
+   assert.equal(input.value,"0");assert(guide.hidden);
+   get("lock-alpha").checked=true;get("opacity").value="100";get("size").value="2";get("color").value="#2878dc";
+   input.value="4";input.emit("input");assert.equal(get("stabilizer-label").textContent,"4 px");
+   pointer("pointerdown",...path[0]);brushCenter(4.5,10.5);assert(input.disabled);
+   const first=pixels();
+   pointer("pointermove",...path[1]);pointer("pointermove",...path[2]);brushCenter(4.5,10.5);assert(first.equals(pixels()));
+   // Coalesced input is passed through the same filter. No release snap.
+   const c=(x,y)=>({clientX:displayLeft+x*displayScale,clientY:displayTop+y*displayScale,pointerType:"mouse"});
+   pointer("pointermove",...path[4],{getCoalescedEvents:()=>[c(...path[3]),c(...path[4])]});
+   brushCenter(16.5,10.5);const preview=pixels();
+   for(let i=0;i<20;i++)pointer("pointermove",...path[4]);
+   assert(preview.equals(pixels()),"Repeated raw samples at tether radius added coverage");pointer("pointerup",...path[4]);assert(guide.hidden);assert(preview.equals(pixels()));
+   const stable=pixels();assert(!initial.equals(stable));
+   assert.deepEqual(rgba(10,10),[40,120,220,255]);
+   for(const [x,y] of [[5,12],[6,8],[20,10]])assert.deepEqual(rgba(x,y),Array.from(initial.subarray((y*w+x)*4,(y*w+x)*4+4)));
+   for(let i=3;i<initial.length;i+=4)assert.equal(initial[i],stable[i]);
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(stable.equals(pixels()));get("undo").click();
+   // Zero stabilization is the direct brush; a jitter excursion and
+   // release point actually become painted in this control.
+   input.value="0";stroke(path);assert(guide.hidden);assert(!stable.equals(pixels()));
+   assert.deepEqual(rgba(5,12),[40,120,220,255]);assert.deepEqual(rgba(20,10),[40,120,220,255]);
+   get("undo").click();assert(initial.equals(pixels()));
+   // The stabilized result equals its explicit center path with the
+   // existing brush. Native coordinate and zoom invariance, no guide ink.
+   stroke([[4.5,10.5],[8.5,10.5],[16.5,10.5]]);assert(stable.equals(pixels()));get("undo").click();
+   input.value="4";displayScale=2;displayLeft=-13;displayTop=-47;
+   pointer("pointerdown",...path[0]);pointer("pointermove",...path[4]);pointer("pointercancel",...path[4]);assert(guide.hidden);assert(initial.equals(pixels()));assert(get("undo").disabled);
+   stroke(path);assert(stable.equals(pixels()));get("undo").click();
+   // Stabilizer does not change geometric selection; brush and eraser
+   // retain independent clipping, and the setting is disabled during fill.
+   get("marquee").click();assert(input.disabled);stroke([[7.5,8.5],[13.5,12.5]]);
+   assert.equal(get("selection-status").textContent,"Protected outside [7, 14) × [8, 13)");
+   get("brush").click();assert(!input.disabled);get("opacity").value="50";
+   get("size").value="12";get("hardness").value="0";stroke(path);
+   const gated=pixels();
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const q=(y*w+x)*4;assert.equal(gated[q+3],initial[q+3]);if(x<7||x>=14||y<8||y>=13)assert.deepEqual(gated.subarray(q,q+4),initial.subarray(q,q+4));}
+   assert(!gated.equals(initial));get("undo").click();assert(initial.equals(pixels()));
+   get("lock-alpha").checked=false;get("eraser").click();stroke(path);const erased=pixels();
+   assert(erased[(10*w+10)*4+3]<255);
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const q=(y*w+x)*4;if(x<7||x>=14||y<8||y>=13)assert.deepEqual(erased.subarray(q,q+4),initial.subarray(q,q+4));}
+   get("undo").click();assert(initial.equals(pixels()));get("fill").click();assert(input.disabled);get("clear-selection").click();
+   // Pen events test the actual pressure-width code in the DOM adapter,
+   // not hardware. Stationary pressure variation must not chase jitter.
+   get("brush").click();get("opacity").value="100";get("hardness").value="100";get("size").value="8";get("lock-alpha").checked=true;
+   const pen={pointerType:"pen",pressure:.25};
+   pointer("pointerdown",10.5,9.5,pen);brushCenter(10.5,9.5);const light=pixels();
+   pointer("pointermove",12.5,11.5,{...pen,pressure:1});brushCenter(10.5,9.5);const wide=pixels();assert(!light.equals(wide));assert.deepEqual(rgba(10,7),[40,120,220,255]);
+   pointer("pointerup",12.5,11.5,{...pen,pressure:0});assert(wide.equals(pixels()));assert(guide.hidden);get("undo").click();
+   assert(initial.equals(pixels()));
+   // Final exact source-guarded line candidate.
+   get("size").value="2";stroke(path);assert(stable.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
-   for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";get("ink-reserve").checked=row.inkCutoff!=null;get("ink-cutoff").value=String(row.inkCutoff??80);if(row.kind==="paint")paint(row.color,row.size,row.points);
+   for(const row of recipe){get("hardness").value=String(row.hardness??100);get("stabilizer").value=String(row.stabilizer??0);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";get("ink-reserve").checked=row.inkCutoff!=null;get("ink-cutoff").value=String(row.inkCutoff??80);if(row.kind==="paint")paint(row.color,row.size,row.points);
      else if(row.kind==="fill"){get("fill").click();get("color").value=row.color;get("tolerance").value=String(row.tolerance??0);pointer("pointerdown",...row.point);}
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
@@ -710,10 +782,31 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     return [x,y];});
                 }""",points)
                 return result
-            def stroke(points):
+            brush_centers=[]
+            def stroke(points, stabilizer=0):
                 c=coords(points);page.mouse.move(*c[0]);page.mouse.down()
-                for pt in c[1:]:page.mouse.move(*pt)
-                page.mouse.up()
+                guide=page.locator("#stabilizer-guide")
+                centers=[]
+                def record_center():
+                    assert guide.is_visible()
+                    centers.append(page.locator("#brush-center").evaluate("""marker=>{
+                      const canvas=document.getElementById('art');
+                      return [parseFloat(marker.style.left)*canvas.width/100,parseFloat(marker.style.top)*canvas.height/100];
+                    }"""))
+                if stabilizer:record_center()
+                for pt in c[1:]:
+                    page.mouse.move(*pt)
+                    if stabilizer:record_center()
+                if stabilizer:
+                    assert guide.is_visible()
+                    before_release=displayed()
+                    if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-brush-center.png"),full_page=True)
+                    page.mouse.up()
+                    assert before_release==displayed(),"Stabilized stroke snapped on release"
+                    brush_centers.append(centers)
+                else:page.mouse.up()
+                assert not guide.is_visible()
+
             selections=[];geometric=[]
             # For the independent actual pixel checks and visual inspection,
             # hide source guides; mask contour remains on registration layer.
@@ -733,9 +826,9 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                 elif kind=="paint":
                     click("brush");control("lock-alpha",bool(row.get("lockAlpha",False)))
                     control("glaze",row.get("glaze","normal"));control("ink-reserve",row.get("inkCutoff") is not None)
-                    control("ink-cutoff",row.get("inkCutoff",80));control("hardness",row.get("hardness",100))
+                    control("ink-cutoff",row.get("inkCutoff",80));control("hardness",row.get("hardness",100));control("stabilizer",row.get("stabilizer",0))
                     control("opacity",row.get("opacity",100));control("size",row["size"]);control("color",row["color"])
-                    stroke(row["points"])
+                    stroke(row["points"],row.get("stabilizer",0))
                 elif kind=="undo":click("undo")
                 elif kind=="redo":click("redo")
                 else:raise ValueError(f"unsupported browser recipe row: {kind}")
@@ -764,7 +857,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),"viewport overflow"
             assert not errors and not external,(errors,external)
             result={"actual_browser":True,"browser":browser.version,"viewport":list(viewport),
-                    "material_selections":selections,"geometric_selections":geometric,"source_overlay_pixels_excluded":True,
+                    "material_selections":selections,"geometric_selections":geometric,"stabilized_brush_centers":brush_centers,"source_overlay_pixels_excluded":True,
                     "reopened_candidate_exact_rgba":inspect is not None,"filename":name,
                     "png_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),
                     "display_rgba_sha256":hashlib.sha256(final).hexdigest(),"external_requests":0,"page_errors":0}
@@ -1136,6 +1229,54 @@ class ArtistPainterTests(unittest.TestCase):
             self.assertIn("partial",result["material_selections"][1])
             self.assertTrue(result["reopened_candidate_exact_rgba"])
             self.check_feather(seed,out)
+
+    def stabilizer_fixture(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html")
+        return self.source/data["entry"]["roles"]["current"]
+
+    def check_stabilizer(self,seed,out):
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            self.assertEqual(candidate.getpixel((10,10)),(40,120,220,255))
+            for y in range(24):
+                for x in range(24):
+                    if y<9 or y>11 or x<3 or x>17:
+                        self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
+
+    def test_native_stabilizer_geometry_pressure_and_guarded_revision(self):
+        seed=self.stabilizer_fixture();old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"stabilizer")
+        self.check_stabilizer(seed,out)
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_stabilizer_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        seed=self.stabilizer_fixture()
+        recipe=[{"kind":"paint","color":"#2878dc","size":2,"lockAlpha":True,"stabilizer":4,
+                 "points":[[4.5,10.5],[5.5,12.5],[6.5,8.5],[12.5,10.5],[20.5,10.5]]},
+                {"kind":"undo"},{"kind":"redo"}]
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"{width}.png";result=chromium_recipe(self.target/"01.html",out,recipe,binary,viewport=(width,height),inspect=self.root/f"{width}-inspect")
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            centers=result["stabilized_brush_centers"][0]
+            self.assertEqual(len(centers),5)
+            self.assertEqual(centers[0],centers[1])
+            self.assertEqual(centers[0],centers[2])
+            for actual,want in zip(centers[3:],([8.5,10.5],[16.5,10.5])):
+                self.assertTrue(all(abs(a-b)<.15 for a,b in zip(actual,want)),centers)
+            self.check_stabilizer(seed,out)
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

@@ -8,6 +8,7 @@ import json
 
 CSS = r"""
 :root{color-scheme:dark;--bg:#111923;--panel:#192735;--line:#405665;--fg:#f1f5f6;--muted:#b6c9d1;--mint:#b1e6cc;--amber:#ffd58e}*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);margin:0;font:15px/1.48 system-ui,sans-serif}header,main{max-width:1440px;margin:auto;padding:18px clamp(12px,3vw,28px)}header{border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(23px,4vw,32px)}h2{font-size:19px}h3{font-size:15px}small,.muted{color:var(--muted)}code,p,small{overflow-wrap:anywhere}a{color:var(--mint)}.badge{color:var(--mint);font-weight:bold;font-size:12px;text-transform:uppercase;letter-spacing:.15em}.grid{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(260px,1fr);gap:14px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}button,select,input{font:inherit;background:#101c28;color:var(--fg);min-height:38px;border:1px solid var(--line);border-radius:6px;padding:6px}button{cursor:pointer;font-weight:600}button[disabled]{opacity:.45;cursor:not-allowed}button[aria-pressed=true],button.primary{background:var(--mint);color:#153324}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--amber);outline-offset:2px}input[type=range]{min-height:30px;width:100%;accent-color:var(--mint)}input[type=color]{width:56px;padding:3px;cursor:pointer}input[type=checkbox]{accent-color:var(--mint);min-height:auto;width:18px;height:18px;vertical-align:middle}label{font-weight:600;font-size:13px}.field{display:flex;flex-direction:column;gap:4px;margin:10px 0}.stage-scroll{overflow:auto;height:min(665px,70vh);background:#0c151d;border:1px solid var(--line);border-radius:6px;overscroll-behavior:contain}.stage{position:relative;width:100%;min-width:1px;margin:auto;isolation:isolate;background:repeating-conic-gradient(#a9acaa 0% 25%,#d2d5ce 0% 50%) 50%/24px 24px}.stage.z150{width:150%}.stage.z200{width:200%}.stage.z300{width:300%}.stage canvas{width:100%;height:auto;display:block}.stage .overlay{position:absolute;inset:0;pointer-events:none}.stage #art{cursor:crosshair;touch-action:none}.stage #onion{opacity:.7}.stage #pins{opacity:.9}.notice{padding:10px;margin:10px 0;background:#0d1823;border-left:3px solid var(--mint)}.notice[data-error=true]{border-color:#ffacac;color:#ffcbcb}.context{width:100%;height:auto;border-radius:7px;display:block;border:1px solid var(--line)}.split{display:grid;grid-template-columns:1fr 1fr;gap:8px}.meta{font:12px ui-monospace,monospace;word-break:break-all}#pin-list{font-size:13px;margin:5px 0;padding-left:20px}.track{padding:12px;border:1px solid var(--line);border-radius:7px;display:block;margin:10px 0;background:var(--panel)}[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr}.stage-scroll{height:min(540px,65vh)}}
+.stage #stabilizer-guide{position:absolute;inset:0;overflow:hidden;pointer-events:none}.stage #brush-center{position:absolute;width:12px;height:12px;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1.5px #17222b;transform:translate(-50%,-50%)}
 """
 
 SCRIPT = r"""
@@ -27,6 +28,8 @@ SCRIPT = r"""
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance","hardness"])el(id).disabled=!ready||busy||!!stroke;
+   el("stabilizer").disabled=!ready||busy||!!stroke||!(mode==="brush"||mode==="eraser");
+   el("pressure").disabled=!ready||busy||!!stroke;
    const tonalReady=ready&&!busy&&!stroke&&(mode==="fill"||(mode==="brush"&&el("lock-alpha").checked));
    el("glaze").disabled=!tonalReady;
    el("ink-reserve").disabled=!tonalReady;
@@ -205,7 +208,41 @@ SCRIPT = r"""
    // Clamp pointer capture to visible native boundaries; no wrap to another side.
    return {x:Math.max(0,Math.min(w-.001,(e.clientX-r.left)*w/r.width)),
      y:Math.max(0,Math.min(h-.001,(e.clientY-r.top)*h/r.height)),
-     pressure:el("pressure").checked&&e.pointerType==="pen"&&Number.isFinite(e.pressure)?Math.max(.12,Math.min(1,e.pressure)):1};
+     pressure:(stroke?.settings?.usePressure??el("pressure").checked)&&e.pointerType==="pen"&&Number.isFinite(e.pressure)?Math.max(.12,Math.min(1,e.pressure)):1};
+ }
+ // A spatial pulled-string stabilizer needs only the current rendered
+ // brush center and latest raw input; no frame clock, timers, path buffer,
+ // extra raster or unbounded history. Native-pixel radius makes it
+ // independent of display zoom. Small motion inside the tether is ignored.
+ // Larger moves pull the center just far enough to restore that radius.
+ // Pen pressure remains the segment width input, independent of direction.
+ function showBrushCenter(p){
+   const guide=el("stabilizer-guide");guide.hidden=!p;
+   if(p){
+     const marker=el("brush-center");
+     marker.style.left=(p.x*100/w)+"%";marker.style.top=(p.y*100/h)+"%";
+   }
+ }
+ function advanceBrush(p){
+   const last=stroke.last,r=stroke.settings.stabilizer;
+   if(!r){segment(last,p);stroke.last=p;return;}
+   const dx=p.x-last.x,dy=p.y-last.y,distance=Math.hypot(dx,dy);
+   // When the pen remains inside the tether, pressure can still enlarge
+   // its mark at the current center without chasing a trembling pointer.
+   // Equal-pressure samples introduce no repeated paint. A tiny native
+   // epsilon prevents floating-point roundoff at the tether radius from
+   // accidentally stamping the same edge again.
+   if(distance<=r+.000001){
+     if(p.pressure!==last.pressure){
+       const held={x:last.x,y:last.y,pressure:p.pressure};
+       segment(held,held);stroke.last=held;
+     }
+   }else{
+     const portion=1-r/distance;
+     const next={x:last.x+portion*dx,y:last.y+portion*dy,pressure:p.pressure};
+     segment(last,next);stroke.last=next;
+   }
+   stroke.raw=p;
  }
  function line(a,b,settings,canvasCtx=ctx,opaqueMask=false){
    const pressure=(a.pressure+b.pressure)/2,r=Math.max(.5,settings.size*pressure/2);
@@ -429,15 +466,16 @@ SCRIPT = r"""
    if(mode==="fill"){fillRegion(p,color,opacity);return;}
    const lockAlpha=el("lock-alpha").checked;
    if(lockAlpha&&mode==="eraser"){note("Silhouette lock protects alpha. Turn it off to erase artwork.",true);return;}
+   const stabilizer=Math.max(0,Math.min(48,Math.round(Number(el("stabilizer").value)||0)));
    const rawHardness=Number(el("hardness").value),hardness=Number.isFinite(rawHardness)?Math.max(0,Math.min(100,rawHardness)):100;
    // Blend selector is intentionally inert for unlocked brush/eraser.
    // Snapshot the effective blend mode at pointerdown like opacity/selection.
    const glaze=lockAlpha&&mode==="brush"?currentGlaze():"normal";
    const inkCutoff=lockAlpha&&mode==="brush"?currentInkCutoff():null;
    if(neutralGlaze(color,glaze)){note("Neutral glaze; artwork is unchanged.");return;}
-   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness,glaze,inkCutoff}};
+   stroke={id:e.pointerId,old:state(),last:p,raw:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness,glaze,inkCutoff,stabilizer,usePressure:el("pressure").checked}};
    if(opacity<1||lockAlpha||selection||hardness<100){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
-   art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();toggle();
+   art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();if(stabilizer)showBrushCenter(p);toggle();
  }
  function move(e){
    if(!stroke||e.pointerId!==stroke.id)return;e.preventDefault();
@@ -447,8 +485,8 @@ SCRIPT = r"""
      for(const point of (points.length?points:[e])){const p=position(point);if(p)addLassoPoint(p);}
      selectionGuides();return;
    }
-   for(const point of (points.length?points:[e])){const p=position(point);if(p){segment(stroke.last,p);stroke.last=p;}}
-   compositeStroke();
+   for(const point of (points.length?points:[e])){const p=position(point);if(p)advanceBrush(p);}
+   compositeStroke();if(stroke.settings.stabilizer)showBrushCenter(stroke.last);
  }
  function end(e,cancel=false){
    if(!stroke||e.pointerId!==stroke.id)return;
@@ -468,7 +506,17 @@ SCRIPT = r"""
      else{selection=captured.oldSelection;note(cancel?"Canceled lasso; retained previous boundary.":captured.tooLong?"Lasso exceeded 512 points; retained previous boundary. Draw a shorter contour.":(error||"Lasso enclosed no native pixels; retained previous boundary."),!cancel);}
      selectionGuides();if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);toggle();return;
    }
-   if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)segment(stroke.last,p);compositeStroke();}
+   if(!cancel){
+     const p=position(e);
+     if(stroke.settings.stabilizer){
+       // Do not jump to the raw pointer on release. Only process a changed
+       // final coordinate through the same tether, using last contact
+       // pressure (pointerup pressure is frequently fabricated as zero).
+       if(p&&Math.abs(stroke.raw.x-p.x)+Math.abs(stroke.raw.y-p.y)>.01)advanceBrush({...p,pressure:stroke.raw.pressure});
+     }else if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)segment(stroke.last,p);
+     compositeStroke();
+   }
+   if(stroke.settings.stabilizer)showBrushCenter(null);
    const old=stroke.old,selected=!!stroke.settings.selection;
    const noCoverage=(selected||stroke.settings.hardness<100)&&!stroke.didComposite;
    const noRecolor=stroke.settings.lockAlpha&&!stroke.didRecolor;stroke=null;
@@ -610,7 +658,7 @@ SCRIPT = r"""
  el("material-feather").addEventListener("input",()=>el("material-feather-label").textContent=el("material-feather").value+" / 32");
  el("material-tolerance").addEventListener("input",()=>el("material-tolerance-label").textContent=el("material-tolerance").value+" / 64");
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
- for(const k of ["size","opacity","hardness","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="tolerance"?" / 64":"%"));
+ for(const k of ["size","opacity","hardness","tolerance","stabilizer"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+((k==="size"||k==="stabilizer")?" px":k==="tolerance"?" / 64":"%"));
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
  art.addEventListener("pointerup",e=>end(e));art.addEventListener("pointercancel",e=>end(e,true));art.addEventListener("lostpointercapture",e=>end(e,true));
  el("clear-selection").addEventListener("click",clearSelection);
@@ -638,7 +686,7 @@ BODY = """
 <label>Ink <input id="color" type="color" value="#263847"></label>
 <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
 <label>Zoom <select id="zoom"><option value="">Fit</option><option value="z150">150%</option><option value="z200">200%</option><option value="z300">300%</option></select></label></div>
-<div class="stage-scroll"><div class="stage" id="stage"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas></div></div>
+<div class="stage-scroll"><div class="stage" id="stage"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas><div id="stabilizer-guide" aria-hidden="true" hidden><span id="brush-center"></span></div></div></div>
 <p id="selection-status" class="muted" role="status">Selection off · entire cel</p>
 <div class="toolbar"><span id="history" class="muted"></span><button id="draft" disabled>Save draft PNG</button><button class="primary" id="download" disabled>Download candidate PNG</button></div>
 <p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>
@@ -648,6 +696,8 @@ BODY = """
 <label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>
 <label class="field">Tip hardness <span id="hardness-label">100%</span><input id="hardness" type="range" min="0" max="100" value="100"></label>
 <small>Lower hardness for soft, graduated light and shadow. 100% keeps crisp ink. Brush and eraser use the same tip; region fill does not.</small>
+<label class="field">Stroke stabilizer <span id="stabilizer-label">0 px</span><input id="stabilizer" type="range" min="0" max="48" value="0"></label>
+<small>Native-pixel trailing brush for steadier contours. 0 keeps direct ink; try 4–12 px at native scale. A small ring shows the actual brush center; the pointer pulls it outside the chosen radius. Stop when the ring reaches the desired endpoint, then lift to finish without a sudden tail. Works with brush and eraser; does not affect selection or fill.</small>
 <p><label><input id="lock-alpha" type="checkbox"> Lock silhouette (recolor visible ink only)</label></p>
 <label class="field">Tonal glaze <select id="glaze" disabled><option value="normal" selected>Normal color</option><option value="multiply">Multiply · shadow</option><option value="screen">Screen · reflected light</option></select></label>
 <small>Enabled for the locked brush and region fill only. Multiply deepens existing tones without lightening dark ink; Screen lifts color without darkening it. Use a low opacity and select a local region. Unlocking the brush or choosing eraser pauses glaze; no alpha or selection behavior changes.</small>

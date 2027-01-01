@@ -91,58 +91,92 @@ def _png_stamp(stream):
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def _decoded_png(root, name, size, remaining):
-    with _open_contained(root, name) as stream:
-        before = _png_stamp(stream)
-        count = before[2]
-        if not 0 < count <= remaining:
-            fail("PNG sequence exceeds output byte budget or has an empty frame")
+def _decoded_png_image(root, name, size, remaining, *, expected=None):
+    """Return a verified receipt and the fully loaded, privately owned raster.
 
-        # Decode exactly the encoded byte snapshot hashed below. Decoding
-        # the live file and then seeking back to hash it can bind pixels
-        # from one revision to the encoded digest of another. A private
-        # temporary stream bounds extra RAM for large encoded PNGs and
-        # avoids writing new members into the cache/sequence being checked.
-        with (io.BytesIO() if count <= CHUNK else tempfile.TemporaryFile()) as payload:
-            digest = hashlib.sha256()
-            remaining_bytes = count
-            while remaining_bytes:
-                data = stream.read(min(CHUNK, remaining_bytes))
-                if not data:
-                    fail("sequence PNG shrank during verification")
-                if payload.write(data) != len(data):
-                    fail("sequence PNG could not snapshot complete frame")
-                digest.update(data)
-                remaining_bytes -= len(data)
-            del data
-            if stream.read(1):
-                fail("sequence PNG grew during verification")
+    Large encoded frames are snapshotted into a temporary stream rather than
+    retained as whole Python bytes. Prepared exports also supply their
+    preflight receipt: verify the encoded bytes before Pillow opens them,
+    then verify the actual decoded pixels. No live-file decoding or full
+    image copy is needed. The caller owns and must release the returned image.
+    """
+    changed = ("cached PNG changed during export" if expected is not None
+               else "sequence PNG changed during verification")
+    image = None
+    try:
+        with _open_contained(root, name) as stream:
+            before = _png_stamp(stream)
+            count = before[2]
+            if expected is not None and count != expected["bytes"]:
+                fail(changed)
+            if not 0 < count <= remaining:
+                fail("PNG sequence exceeds output byte budget or has an empty frame")
+
+            # Decode exactly the encoded byte snapshot hashed below. Decoding
+            # the live file and then seeking back to hash it can bind pixels
+            # from one revision to the encoded digest of another. A private
+            # temporary stream bounds extra RAM for large encoded PNGs and
+            # avoids writing new members into the cache/sequence being checked.
+            with (io.BytesIO() if count <= CHUNK else tempfile.TemporaryFile()) as payload:
+                digest = hashlib.sha256()
+                remaining_bytes = count
+                while remaining_bytes:
+                    data = stream.read(min(CHUNK, remaining_bytes))
+                    if not data:
+                        fail(changed if expected is not None else "sequence PNG shrank during verification")
+                    if payload.write(data) != len(data):
+                        fail("sequence PNG could not snapshot complete frame")
+                    digest.update(data)
+                    remaining_bytes -= len(data)
+                del data
+                if stream.read(1):
+                    fail(changed if expected is not None else "sequence PNG grew during verification")
+                if _png_stamp(stream) != before:
+                    fail(changed)
+                encoded_hash = digest.hexdigest()
+                if expected is not None and encoded_hash != expected["png_sha256"]:
+                    fail(changed)
+                payload.seek(0)
+
+                # Validate dimensions before decoding arbitrary local input.
+                with Image.open(payload) as image:
+                    if (image.format != "PNG" or image.mode != "RGBA" or image.size != size or
+                            getattr(image, "n_frames", 1) != 1):
+                        fail("cached PNG format changed during export" if expected is not None
+                             else "expected one exact-size RGBA PNG frame")
+                    image.load()
+                    pixel_hash = _rgba_hash(image)
+                    # Only alpha extrema are part of the receipt. RGB is still
+                    # fully covered by the independent RGBA digest above.
+                    alpha = list(image.getchannel("A").getextrema())
+                    if expected is not None and (pixel_hash != expected["rgba_sha256"] or
+                                                  alpha != expected["alpha_extrema"]):
+                        fail("cached PNG pixels changed during export")
+
+            # Check the original open object and re-open the canonical relative
+            # path, so a replaced leaf cannot silently stand in for the snapshot.
+            # This is not a filesystem transaction; other guarded job scans and
+            # independent source comparisons still remain necessary.
             if _png_stamp(stream) != before:
-                fail("sequence PNG changed during verification")
-            payload.seek(0)
+                fail(changed)
+            with _open_contained(root, name) as current:
+                if _png_stamp(current) != before:
+                    fail(changed)
+        # Image.load plus leaving Pillow's context closes the image's file,
+        # not its loaded core. Each call owns a new independent raster.
+        # The private snapshot and original descriptors are already closed.
+        return {"bytes": count, "png_sha256": encoded_hash,
+                "rgba_sha256": pixel_hash, "alpha_extrema": alpha}, image
+    except BaseException:
+        if image is not None:
+            image.close()
+        raise
 
-            # Validate dimensions before decoding arbitrary local input.
-            with Image.open(payload) as image:
-                if (image.format != "PNG" or image.mode != "RGBA" or image.size != size or
-                        getattr(image, "n_frames", 1) != 1):
-                    fail("expected one exact-size RGBA PNG frame")
-                image.load()
-                pixel_hash = _rgba_hash(image)
-                # Only alpha extrema are part of the receipt. RGB is still
-                # fully covered by the independent RGBA digest above.
-                alpha = list(image.getchannel("A").getextrema())
 
-        # Check the original open object and re-open the canonical relative
-        # path, so a replaced leaf cannot silently stand in for the snapshot.
-        # This is not a filesystem transaction; other guarded job scans and
-        # independent source comparisons still remain necessary.
-        if _png_stamp(stream) != before:
-            fail("sequence PNG changed during verification")
-        with _open_contained(root, name) as current:
-            if _png_stamp(current) != before:
-                fail("sequence PNG changed during verification")
-    return {"bytes": count, "png_sha256": digest.hexdigest(),
-            "rgba_sha256": pixel_hash, "alpha_extrema": alpha}
+def _decoded_png(root, name, size, remaining):
+    receipt, image = _decoded_png_image(root, name, size, remaining)
+    image.close()
+    return receipt
 
 
 class SequenceSource:

@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.58.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.59.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.59: planted-foot acting, stroke stabilizer and bounded cached export
+
+- Brace Step is a six-second native-HD acting study, using unchanged original Relaylight painted sources. The character shifts weight, takes two independently planted/released steps, grips and releases a lever, and recovers before the camera cuts closer. It is editable rigged 2D animation, not automatically generated studio-quality artwork; see `docs/BRACE_STEP.md`.
+- The guarded registered-cel painter adds an optional 0–48 native-pixel trailing-brush stabilizer for brush and eraser, with a display-only guide and direct-input default. Frozen selection, material and alpha guards remain in force. Actual browser mouse workflows and synthetic pressure can be tested; physical stylus acceptance remains unverified. See `docs/ARTIST_PAINTER.md`.
+- Prepared native frame exports use bounded encoded PNG snapshots and eliminate an unnecessary full-frame copy. Exact receipts, native decoded pixels/audio and encoded output are verified, including post-decode file replacement checks. In one large PNG fixture the median Python process peak RSS was 22.2% lower, with slower median wall time; FFmpeg memory is excluded and there is no general speed guarantee. See `docs/PREPARED_PNG_TRANSPORT.md`.
 
 ## Version 0.58: Relaylight painted acting, feathered material masks, and bounded review transport
 
