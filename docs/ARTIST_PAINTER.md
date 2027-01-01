@@ -8,6 +8,11 @@ running a web server. It does **not** replace a full studio drawing editor.
 The original prepared ORA handoff remains available for Krita or a different
 local artwork editor.
 
+For a shorter unified prepare → paint → review → apply workflow, use the
+[Artist Pass](ARTIST_PASS.md), which freezes reviewed candidate PNGs and
+keeps the actual native verification. The independent commands below remain
+available.
+
 ## Select, prepare, paint
 
 Use [Artist Workspace](ARTIST_WORKSPACE.md) to choose a supported standalone
@@ -33,6 +38,8 @@ Each editor opens with the current registered drawing as its editable raster:
   Pen pressure varies width when the device actually supplies it. Pointer
   coordinates account for canvas display scaling. Mouse, touch and pen are
   handled by pointer events; canceled strokes restore their previous state.
+  Translucent opacity is applied once per whole stroke, not per input
+  sample; intentionally separate strokes may accumulate.
 - Select an ink color or sample a color from the artwork itself. Use **B**, **E**,
   **I** for brush, eraser, picker; **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** or
   **Ctrl/Cmd+Y** for undo/redo. Buttons also provide undo/redo.

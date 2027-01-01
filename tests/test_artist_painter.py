@@ -107,9 +107,26 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    // Source-copy seed is not a distinct candidate.
    get("seed-following").click();await get("download").click();assert.equal(download,null);assert.match(get("status").textContent,/identical/);
    get("undo").click();assert(painted.equals(pixels()));
+ }else if(mode==="opacity"){
+   // A single 50% stroke crossing itself must never produce darker interior
+   // merely because the pointer supplied more samples or retraced a section.
+   get("opacity").value="50";
+   paint("#88ccee",4,[[10.5,20.5],[15.5,20.5]]);
+   const sparse=rgba(12,20);assert(sparse[3]>=127&&sparse[3]<=128,sparse);
+   get("undo").click();assert(initial.equals(pixels()));
+   paint("#88ccee",4,[[10.5,20.5],[11.5,20.5],[12.5,20.5],[13.5,20.5],[14.5,20.5],[15.5,20.5],[12.5,20.5],[15.5,20.5]]);
+   assert.deepEqual(rgba(12,20),sparse,"repeated samples darkened a translucent stroke");
+   const brush=pixels();paint("#88ccee",4,[[12.5,20.5],[15.5,20.5]]);
+   assert(rgba(12,20)[3]>sparse[3],"separate intentional strokes should composite");
+   get("undo").click();assert(brush.equals(pixels()));
+   get("eraser").click();get("size").value="4";stroke([[10.5,12.5],[14.5,12.5],[12.5,12.5],[14.5,12.5]]);
+   assert(rgba(12,12)[3]>=127&&rgba(12,12)[3]<=128,"eraser coverage repeated within one stroke: "+rgba(12,12));
+   get("undo").click();assert(brush.equals(pixels()));
+   get("brush").click();pointer("pointerdown",12.5,20.5);pointer("pointermove",16.5,20.5);pointer("pointercancel",16.5,20.5);
+   assert(brush.equals(pixels()),"cancel of translucent preview did not restore pixels");
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
-   for(const row of recipe){if(row.kind==="paint")paint(row.color,row.size,row.points);
+   for(const row of recipe){get("opacity").value=String(row.opacity??100);if(row.kind==="paint")paint(row.color,row.size,row.points);
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
      else throw Error("unknown trusted test recipe");}
@@ -217,6 +234,15 @@ class ArtistPainterTests(unittest.TestCase):
         before,after=Project(self.project),Project(self.root/"revision/project.json")
         for frame in range(before.frames):
             self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_opacity_is_per_stroke_not_pointer_sample(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        self.prepare();self.build()
+        out=self.root/"paint.png";native_handler(self.target/"01.html",out,"opacity")
+        with Image.open(out) as im:
+            self.assertIn(im.getpixel((12,20))[3],(127,128))
+            self.assertEqual(im.getpixel((0,1)),(209,33,142,1))
+            self.assertEqual(im.getpixel((22,3)),(88,123,14,0))
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

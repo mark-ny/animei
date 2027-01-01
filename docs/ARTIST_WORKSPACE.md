@@ -9,6 +9,10 @@ explicit artist pins, and download a source-bound request. The existing
 artist/editor handoff still produces the editable local OpenRaster guides;
 no source artwork is changed by the page.
 
+The [Artist Pass](ARTIST_PASS.md) is a unified local route for preparing
+this workspace request, painting, frozen exact native review and explicit
+apply. The detailed independent commands below remain supported.
+
 ## 1. Build and open
 
 From an Animei command-line environment:

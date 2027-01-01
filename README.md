@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.49.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.50.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.50: gatehouse acting, cohesive artist passes and resumable render batches
+
+- An original six-second three-shot gatehouse action study links a grounded lever pull, mechanically coordinated cutaway, warm gate opening and two deliberate steps. It is editable stylized animation, not automatically generated studio-quality character art. See `docs/COURIER_GATEHOUSE.md`.
+- The native artist pass combines source-bound workspace requests, painter preparation, frozen numbered candidate PNGs, composed native frame review and explicit exact-plan acceptance into a three-command workflow. Translucent brush and eraser strokes maintain interior opacity across overlapping pointer samples. See `docs/ARTIST_PASS.md`. Actual browser and stylus acceptance remain unverified.
+- A single immutable render-batch manifest creates balanced contiguous native jobs, resumes across range boundaries with a global new-frame cap, and assembles verified cached frames into one full-project audiovisual output. See `docs/RENDER_BATCH.md`. No universal RAM or speed guarantee.
 
 ## Version 0.49: original Watchtower scene, native cel painting and complete multi-job delivery
 

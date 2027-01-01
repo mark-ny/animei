@@ -70,15 +70,47 @@ SCRIPT = r"""
      y:Math.max(0,Math.min(h-.001,(e.clientY-r.top)*h/r.height)),
      pressure:el("pressure").checked&&e.pointerType==="pen"&&Number.isFinite(e.pressure)?Math.max(.12,Math.min(1,e.pressure)):1};
  }
- function line(a,b,settings){
+ function line(a,b,settings,canvasCtx=ctx,opaqueMask=false){
    const pressure=(a.pressure+b.pressure)/2,r=Math.max(.5,settings.size*pressure/2);
-   ctx.globalCompositeOperation=settings.mode==="eraser"?"destination-out":"source-over";
-   ctx.globalAlpha=settings.opacity;ctx.fillStyle=settings.color;ctx.strokeStyle=settings.color;
-   ctx.lineCap="round";ctx.lineJoin="round";ctx.lineWidth=r*2;
-   ctx.beginPath();
-   if(Math.abs(a.x-b.x)+Math.abs(a.y-b.y)<.01){ctx.arc(b.x,b.y,r,0,Math.PI*2);ctx.fill();}
-   else{ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();}
-   ctx.globalAlpha=1;ctx.globalCompositeOperation="source-over";
+   canvasCtx.globalCompositeOperation=opaqueMask?"source-over":settings.mode==="eraser"?"destination-out":"source-over";
+   canvasCtx.globalAlpha=opaqueMask?1:settings.opacity;canvasCtx.fillStyle=settings.color;canvasCtx.strokeStyle=settings.color;
+   canvasCtx.lineCap="round";canvasCtx.lineJoin="round";canvasCtx.lineWidth=r*2;
+   canvasCtx.beginPath();
+   if(Math.abs(a.x-b.x)+Math.abs(a.y-b.y)<.01){canvasCtx.arc(b.x,b.y,r,0,Math.PI*2);canvasCtx.fill();}
+   else{canvasCtx.moveTo(a.x,a.y);canvasCtx.lineTo(b.x,b.y);canvasCtx.stroke();}
+   canvasCtx.globalAlpha=1;canvasCtx.globalCompositeOperation="source-over";
+ }
+ // A translucent stroke is one paint operation, not one alpha blend per
+ // pointer sample. Render its union into an opaque temporary raster, then
+ // composite at the chosen opacity against the pre-stroke image. Only the
+ // changed bounding rectangle is restored/redrawn; the mask is released
+ // on pointerup/cancel. Fully opaque strokes retain the original fast path.
+ function segment(a,b){
+   if(!stroke.mask){line(a,b,stroke.settings);return;}
+   line(a,b,stroke.settings,stroke.maskCtx,true);
+   const margin=Math.ceil(stroke.settings.size/2)+3;
+   const rect=[Math.max(0,Math.floor(Math.min(a.x,b.x)-margin)),Math.max(0,Math.floor(Math.min(a.y,b.y)-margin)),
+     Math.min(w,Math.ceil(Math.max(a.x,b.x)+margin)),Math.min(h,Math.ceil(Math.max(a.y,b.y)+margin))];
+   if(stroke.dirty){const d=stroke.dirty;d[0]=Math.min(d[0],rect[0]);d[1]=Math.min(d[1],rect[1]);d[2]=Math.max(d[2],rect[2]);d[3]=Math.max(d[3],rect[3]);}
+   else stroke.dirty=rect;
+ }
+ function compositeStroke(){
+   if(!stroke.mask||!stroke.dirty)return;
+   const [x,y,right,bottom]=stroke.dirty,width=right-x,height=bottom-y;stroke.dirty=null;
+   if(width<=0||height<=0)return;
+   ctx.putImageData(stroke.old.image,0,0,x,y,width,height);
+   if(stroke.settings.mode==="eraser"){
+     // Explicit straight-alpha multiplication makes partial erasure a single
+     // coverage operation; canvas backends can otherwise differ when applying
+     // a global alpha to a destination-out drawImage.
+     const image=ctx.getImageData(x,y,width,height), mask=stroke.maskCtx.getImageData(x,y,width,height).data;
+     for(let i=3;i<image.data.length;i+=4)if(mask[i])image.data[i]=Math.round(image.data[i]*(1-mask[i]/255*stroke.settings.opacity));
+     ctx.putImageData(image,x,y);
+   }else{
+     ctx.globalAlpha=stroke.settings.opacity;
+     ctx.drawImage(stroke.mask,x,y,width,height,x,y,width,height);
+     ctx.globalAlpha=1;
+   }
  }
  function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","pick"])el(k).setAttribute("aria-pressed",String(k===mode));}
  function begin(e){
@@ -92,16 +124,18 @@ SCRIPT = r"""
    const size=Math.max(1,Math.min(96,Number(el("size").value)||8)),opacity=Math.max(.01,Math.min(1,Number(el("opacity").value)/100||1));
    const color=/^#[a-fA-F0-9]{6}$/.test(el("color").value)?el("color").value:"#263847";
    stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color}};
-   art.setPointerCapture(e.pointerId);line(p,p,stroke.settings);toggle();
+   if(opacity<1){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
+   art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();toggle();
  }
  function move(e){
    if(!stroke||e.pointerId!==stroke.id)return;e.preventDefault();
    const points=typeof e.getCoalescedEvents==="function"?e.getCoalescedEvents():[];
-   for(const point of (points.length?points:[e])){const p=position(point);if(p){line(stroke.last,p,stroke.settings);stroke.last=p;}}
+   for(const point of (points.length?points:[e])){const p=position(point);if(p){segment(stroke.last,p);stroke.last=p;}}
+   compositeStroke();
  }
  function end(e,cancel=false){
    if(!stroke||e.pointerId!==stroke.id)return;
-   if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)line(stroke.last,p,stroke.settings);}
+   if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)segment(stroke.last,p);compositeStroke();}
    const old=stroke.old;stroke=null;
    if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
    if(cancel){put(old);note("Canceled unfinished stroke.");}else{remember(old);note("Stroke drawn on candidate artwork.");}
@@ -262,7 +296,7 @@ BODY = """
 <div class="stage-scroll"><div class="stage" id="stage"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas></div></div>
 <div class="toolbar"><span id="history" class="muted"></span><button id="draft" disabled>Save draft PNG</button><button class="primary" id="download" disabled>Download candidate PNG</button></div>
 <p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>
-<p class="muted">Temporary session, no automatic save. Exact seeded straight RGBA is retained where displayed pixels remain unchanged. Save a draft PNG to reopen and continue painting, or download a validated candidate before closing. Paint and erase only the active raster; guides and original source remain separate.</p></section>
+<p class="muted">Temporary session, no automatic save. Exact seeded straight RGBA is retained where displayed pixels remain unchanged. Save a draft PNG to reopen and continue painting, or download a validated candidate before closing. Paint and erase only the active raster; guides and original source remain separate. Translucent opacity applies once per entire stroke: repeated pointer samples do not repeatedly darken the stroke interior.</p></section>
 <aside class="panel"><h2>Brush &amp; guides</h2>
 <label class="field">Width <span id="size-label">8 px</span><input id="size" type="range" min="1" max="96" value="8"></label>
 <label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>

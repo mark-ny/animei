@@ -205,8 +205,13 @@ def verify(source, jobs, *, recompute=False):
         return {**result, "valid": True, "recomputed_frames": project.frames if recompute else 0}
 
 
-def export(source, jobs, output):
-    roots = _roots(jobs)
+def _export_roots(source, roots, output, *, before_encode=None, before_publish=None):
+    """Internal full-project encoder; callers validate roots and optional outer plan.
+
+    Both callbacks execute with all frame-job locks held. A batch coordinator
+    may bind an additional immutable plan before encoding and recheck its
+    own lock and metadata immediately before the final no-replace link.
+    """
     target = Path(output).absolute()
     parent = _canonical_existing(target.parent, directory=True)
     target = parent / target.name
@@ -214,7 +219,9 @@ def export(source, jobs, output):
             or any(target.is_relative_to(root) for root in roots)):
         fail("choose a fresh MP4 outside all frame job directories")
     parent_identity = job._identity(parent)
-    with _validated(source, roots, parent) as (temp, project, prepared, _, report, recheck):
+    with _validated(source, roots, parent) as (temp, project, prepared, expected, report, recheck):
+        if before_encode is not None:
+            before_encode(project, expected, report)
         movie = temp/"out.mp4"
         result = render(prepared, movie, cache_mib=0)
         if not 0 < movie.stat().st_size <= job.MAX_EXPORT_BYTES:
@@ -238,10 +245,16 @@ def export(source, jobs, output):
         if len(_canonical(result)) > MAX_RECORD_BYTES:
             fail("delivery report exceeds byte limit")
         recheck()
+        if before_publish is not None:
+            before_publish()
         job._guard_directory(parent, parent_identity)
         os.link(movie, target)
         job._sync_dir(parent)
         return result
+
+
+def export(source, jobs, output):
+    return _export_roots(source, _roots(jobs), output)
 
 
 def main(argv=None):
