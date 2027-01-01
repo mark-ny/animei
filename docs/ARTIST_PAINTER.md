@@ -80,6 +80,20 @@ Each editor opens with the current registered drawing as its editable raster:
   Multiply and black Screen are neutral: these tints do not add
   an undo entry or discard redo. Alpha, hidden RGB, selection
   boundaries and the guarded revision workflow stay protected.
+- Enable **Reserve dark ink during glazing** if a wider glaze would wash
+  out your linework. This optional control is enabled only on the
+  silhouette-locked brush or region fill, and defaults to off. Set the
+  **Dark ink cutoff** (32–160, default 80) to suit the cel. On the pre-action
+  displayed RGB, take the largest of the red, green and blue channels:
+  pixels at or below the cutoff receive no glaze; the next 32 values receive
+  a smooth increasing fraction; brighter pixels receive full requested
+  coverage. It protects dark filling color as well as linework; it is not
+  object segmentation or automatic line extraction. Turn it off to
+  deliberately color the lines. A brush freezes the cutoff at pointerdown;
+  each separate stroke or fill evaluates its own pre-action colors.
+  It does not affect normal unlocked paint or eraser. The ordinary selection
+  and alpha guards still apply. A completely protected stroke does not add
+  a history entry.
 - **Region fill** recolors only the four-connected visible region whose color
   and alpha are within the selected 0–64 channel tolerance of the picked
   pixel. At 0 only the exact displayed color matches; start with a low value
@@ -536,6 +550,60 @@ selected contours were identical. These are measured, lasso-bounded
 artist edits of the original drawings rather than a newly generated
 character.
 
+
+## Dark-ink reserve under broad reflected light (original Rainlight exercise)
+
+In a fresh local build of the original Rainlight scene, the near sleeve and
+side-lock receive a warm lantern reflection and a cooler hair sheen.
+These are ordinary editable held-cel patches, rather than a new character or
+a flattened frame. Without the reserve, the wider soft Screen strokes also
+lift the dark fold/cuff and hair contours, visibly washing out the linework.
+The reserve keeps these contours dark while retaining the stroke's brightness
+on lighter areas. Adjust its cutoff for each material; the best cutoff for the
+blue hair is not necessarily the best value for the teal cloth.
+
+Prepare a new guarded Artist Pass for project frames [92, 96), requesting
+two registered layers (sleeve pins [103,160], [148,470], [373,413]; side-lock
+pins [130,50], [120,200], [93,350]). Use the separately editable native
+current cels in the generated painter. On the same original source, the
+following trusted test-backend recipes exercise the actual generated pointer
+handlers; the optional `inkCutoff` key selects the new checkbox and cutoff.
+Omit that key for the ordinary (unreserved) Screen comparison. For real
+artwork, inspect the local originals and choose your own stroke before the
+guarded project review.
+
+**Sleeve recipe**
+
+```json
+[
+ {"kind":"lasso","points":[[148,346],[181,352],[187,402],[212,413],[260,393],[322,374],[340,385],[422,368],[432,420],[402,461],[340,476],[277,500],[222,525],[155,544],[114,518],[129,448],[135,393],[148,346]]},
+ {"kind":"paint","glaze":"screen","inkCutoff":80,"color":"#ffc58e","size":94,"hardness":9,"opacity":29,"lockAlpha":true,"points":[[400,384],[367,398],[329,410],[291,421],[251,435],[214,446],[174,448]]},
+ {"kind":"clear"}
+]
+```
+
+**Side-lock recipe**
+
+```json
+[
+ {"kind":"paint","glaze":"screen","inkCutoff":66,"color":"#a6c5e1","size":82,"hardness":12,"opacity":26,"lockAlpha":true,"points":[[143,37],[141,68],[135,100],[132,130],[131,163],[130,195],[120,230],[111,268],[97,302],[83,344]]}
+]
+```
+
+The matching unreserved Screen recipes lift 935 dark opaque sleeve pixels
+and 1,005 dark opaque side-lock pixels at their respective cutoff. The
+reserved version changes none of these, while all fully opaque pixels above
+the cutoff + 32 match the unreserved result exactly (including 16,297 pixels
+with changed color). All 454,820 source alpha samples and all transparent
+RGBA remain exact; the two protected candidates change 32,506 local pixels.
+This is a measured original material-finishing demonstration, not automatic
+ink detection, relighting, or a studio-quality guarantee. The native review
+still requires explicit approval and the ordinary project source safeguards.
+The short four-frame hold deliberately demonstrates a localized editable
+pass; a full shot's continuous reflected light would need coordinated
+finishing across neighboring drawings rather than applying this single hold
+as a finished production lighting solution.
+
 ## Bounds, safety, and remaining limitations
 
 The current source guard allows one to four registered standalone held-cel
@@ -575,6 +643,15 @@ the embedded source images and user-selected local Blob decoding. No network,
 external script, form action, model or cloud service is invoked. Output
 contains actual original reference art, so keep private character work
 private. Nothing is uploaded or applied automatically.
+
+Dark-ink reserve uses the same bounded loop: multiply existing mask ×
+opacity by `t*t*(3-2*t)`, where `t=clamp((max(R,G,B)-cutoff)/32,0,1)` on
+the original displayed pre-action channel values. No extra image or mask
+allocation, and region connectivity is unchanged (a protected matching pixel
+may still connect other matching pixels). The cutoff does not claim perceptual
+luminance or source-aware semantic linework; very dark fill will also remain
+protected and Canvas may normalize translucent RGB values. With reserve off,
+the multiplier is exactly one and the previous glaze behavior remains.
 
 Multiply and Screen reuse the existing per-pixel locked-brush and connected
 fill traversal; there is no extra full-size layer or semantic model.

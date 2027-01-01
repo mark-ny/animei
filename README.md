@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.55.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.56.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.56: Paperlight acting, ink-preserving glazing, and consistent PNG receipts
+
+- Paperlight is an original six-second native-HD study of a character opening a pressed-flower letter, with coordinated two-handed action, gentle torso and head movement, a matched close-up and a facial reaction. See `docs/PAPERLIGHT.md`. The original artwork and timing are editable; it remains stylized limited animation, not studio-grade automated art.
+- The registered cel painter adds optional dark-ink protection during silhouette-locked brush and region-fill glazing. An adjustable value cutoff and smooth transition preserve dark linework and dark fills while retaining editable lighting and exact alpha/selection. See `docs/ARTIST_PAINTER.md`. Actual browser/stylus acceptance remains unverified.
+- Native PNG verification now hashes and decodes one bounded private encoded-byte snapshot, detects observed source/path changes and cleans up temporary streams. A reproducible former mixed-revision receipt is rejected; full decoded RGBA and encoded hashes remain enforced. See `docs/PNG_SNAPSHOT.md`. This is correctness hardening, not a universal speed or memory improvement.
 
 ## Version 0.55: Emberstep full-body acting, tonal glazes, and alpha-only verification
 

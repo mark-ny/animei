@@ -27,7 +27,10 @@ SCRIPT = r"""
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance","hardness"])el(id).disabled=!ready||busy||!!stroke;
-   el("glaze").disabled=!ready||busy||!!stroke||!(mode==="fill"||(mode==="brush"&&el("lock-alpha").checked));
+   const tonalReady=ready&&!busy&&!stroke&&(mode==="fill"||(mode==="brush"&&el("lock-alpha").checked));
+   el("glaze").disabled=!tonalReady;
+   el("ink-reserve").disabled=!tonalReady;
+   el("ink-cutoff").disabled=!tonalReady||!el("ink-reserve").checked;
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
    el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    el("download").disabled=!ready||busy||!!stroke||!changed;
@@ -241,7 +244,7 @@ SCRIPT = r"""
      let modified=false;
      for(let i=0;i<image.data.length;i+=4){
        if(!image.data[i+3]||!mask[i+3])continue;
-       const amount=mask[i+3]/255*stroke.settings.opacity;
+       const amount=mask[i+3]/255*stroke.settings.opacity*inkWeight(image.data,i,stroke.settings.inkCutoff);
        for(let k=0;k<3;k++){
          const old=image.data[i+k],next=glazeChannel(old,rgb[k],amount,stroke.settings.glaze);
          if(next!==old){image.data[i+k]=next;modified=true;}
@@ -270,6 +273,21 @@ SCRIPT = r"""
    const v=el("glaze").value;
    return v==="multiply"||v==="screen"?v:"normal";
  }
+ // Reserve dark linework by its pre-action displayed maximum RGB channel.
+ // This is a value gate, not semantic line detection. A 32-value smooth
+ // shoulder avoids a hard painted contour where a midtone enters the mask.
+ // A null cutoff is exactly the old glaze path (weight 1).
+ function currentInkCutoff(){
+   if(!el("ink-reserve").checked)return null;
+   const v=Number(el("ink-cutoff").value);
+   return Number.isFinite(v)?Math.max(32,Math.min(160,Math.round(v))):80;
+ }
+ function inkWeight(data,i,cutoff){
+   if(cutoff===null)return 1;
+   const value=Math.max(data[i],data[i+1],data[i+2]);
+   const t=Math.max(0,Math.min(1,(value-cutoff)/32));
+   return t*t*(3-2*t);
+ }
  function neutralGlaze(color,glaze){
    return (glaze==="multiply"&&color.toLowerCase()==="#ffffff")||(glaze==="screen"&&color.toLowerCase()==="#000000");
  }
@@ -289,7 +307,7 @@ SCRIPT = r"""
    const old=state(),a=old.image.data;
    if(!a[pos+3]){note("Region fill cannot paint transparent background. Use the unlocked brush for new ink.",true);return;}
    const tol=Math.max(0,Math.min(64,Math.round(Number(el("tolerance").value)||0)));
-   const seed=[a[pos],a[pos+1],a[pos+2],a[pos+3]],rgb=hexRGB(color),glaze=currentGlaze();
+   const seed=[a[pos],a[pos+1],a[pos+2],a[pos+3]],rgb=hexRGB(color),glaze=currentGlaze(),inkCutoff=currentInkCutoff();
    if(neutralGlaze(color,glaze)){note("Neutral glaze; artwork is unchanged.");return;}
    const queue=new Int32Array(w*h),seen=new Uint8Array(w*h);
    const image=ctx.getImageData(0,0,w,h),out=image.data;
@@ -306,7 +324,8 @@ SCRIPT = r"""
    while(head<tail){
      const i=queue[head++],q=i*4,x=i%w;
      let different=false;
-     for(let k=0;k<3;k++){out[q+k]=glazeChannel(a[q+k],rgb[k],opacity,glaze);if(out[q+k]!==a[q+k])different=true;}
+     const amount=opacity*inkWeight(a,q,inkCutoff);
+     for(let k=0;k<3;k++){out[q+k]=glazeChannel(a[q+k],rgb[k],amount,glaze);if(out[q+k]!==a[q+k])different=true;}
      if(different)modified++;
      if(x>0)push(i-1);if(x+1<w)push(i+1);if(i>=w)push(i-w);if(i+w<w*h)push(i+w);
    }
@@ -340,8 +359,9 @@ SCRIPT = r"""
    // Blend selector is intentionally inert for unlocked brush/eraser.
    // Snapshot the effective blend mode at pointerdown like opacity/selection.
    const glaze=lockAlpha&&mode==="brush"?currentGlaze():"normal";
+   const inkCutoff=lockAlpha&&mode==="brush"?currentInkCutoff():null;
    if(neutralGlaze(color,glaze)){note("Neutral glaze; artwork is unchanged.");return;}
-   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness,glaze}};
+   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness,glaze,inkCutoff}};
    if(opacity<1||lockAlpha||selection||hardness<100){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
    art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();toggle();
  }
@@ -511,6 +531,8 @@ SCRIPT = r"""
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
  el("lock-alpha").addEventListener("change",toggle);
+ el("ink-reserve").addEventListener("change",toggle);
+ el("ink-cutoff").addEventListener("input",()=>el("ink-cutoff-label").textContent=el("ink-cutoff").value+" / 255");
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
  for(const k of ["size","opacity","hardness","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="tolerance"?" / 64":"%"));
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
@@ -553,6 +575,9 @@ BODY = """
 <p><label><input id="lock-alpha" type="checkbox"> Lock silhouette (recolor visible ink only)</label></p>
 <label class="field">Tonal glaze <select id="glaze" disabled><option value="normal" selected>Normal color</option><option value="multiply">Multiply · shadow</option><option value="screen">Screen · reflected light</option></select></label>
 <small>Enabled for the locked brush and region fill only. Multiply deepens existing tones without lightening dark ink; Screen lifts color without darkening it. Use a low opacity and select a local region. Unlocking the brush or choosing eraser pauses glaze; no alpha or selection behavior changes.</small>
+<p><label><input id="ink-reserve" type="checkbox" disabled> Reserve dark ink during glazing</label></p>
+<label class="field">Dark ink cutoff <span id="ink-cutoff-label">80 / 255</span><input id="ink-cutoff" type="range" min="32" max="160" value="80" disabled></label>
+<small>Optional value protection for locked brush and region fill: colors at or below the cutoff stay untouched; the next 32 values receive a smooth partial glaze. Choose the cutoff to suit the cel. It preserves dark fills too, not just lines. For intentional ink recoloring, turn it off. The setting is inactive for unlocked brush or eraser.</small>
 <label class="field">Region fill tolerance <span id="tolerance-label">0 / 64</span><input id="tolerance" type="range" min="0" max="64" value="0"></label>
 <small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle or trace a closed freehand lasso, then choose brush, eraser or fill to work only inside its hard pixel boundary. A lasso closes on release and retains the previous selection if the contour is empty or exceeds 512 points. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>
 <p><label><input id="pressure" type="checkbox" checked> Pen pressure when available</label></p>

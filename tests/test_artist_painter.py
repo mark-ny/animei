@@ -428,9 +428,73 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    assert.equal(rgba(10,10)[3],0);get("undo").click();assert(filled.equals(pixels()));
    await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");assert(filled.equals(pixels()));
+ }else if(mode==="ink-reserve"){
+   const checkAlpha=(before,after)=>{for(let i=3;i<before.length;i+=4)assert.equal(after[i],before[i]);};
+   assert(get("ink-reserve").disabled&&get("ink-cutoff").disabled);
+   get("lock-alpha").checked=true;get("lock-alpha").emit("change");
+   assert(!get("ink-reserve").disabled&&get("ink-cutoff").disabled);
+   get("ink-reserve").checked=true;get("ink-reserve").emit("change");
+   assert(!get("ink-cutoff").disabled);
+   get("ink-cutoff").value="80";get("ink-cutoff").emit("input");assert.equal(get("ink-cutoff-label").textContent,"80 / 255");
+   get("glaze").value="screen";get("opacity").value="100";
+   get("marquee").click();stroke([[7.5,8.5],[16.5,14.5]]);assert(get("ink-reserve").disabled&&get("ink-cutoff").disabled);
+   get("brush").click();assert(!get("ink-cutoff").disabled);
+   // Exact 0, 1/2 and 1 weights at max-channel values 80, 96, 112.
+   // The cutoff and enable flag are frozen at pointerdown, even if DOM
+   // values change mid-stroke. Retracing can't compound the single glaze.
+   get("color").value="#ffffff";get("size").value="5";
+   pointer("pointerdown",7.5,10.5);
+   assert(get("ink-reserve").disabled&&get("ink-cutoff").disabled);
+   get("ink-reserve").checked=false;get("ink-cutoff").value="160";
+   pointer("pointermove",16.5,10.5);pointer("pointermove",7.5,10.5);pointer("pointerup",16.5,10.5);
+   assert.deepEqual(rgba(8,10),[80,20,30,255]);
+   assert.deepEqual(rgba(9,10),[176,148,138,255]);
+   assert.deepEqual(rgba(10,10),[255,255,255,255]);
+   assert.deepEqual(rgba(11,10),[35,40,45,255]);
+   const brushed=pixels();checkAlpha(initial,brushed);
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const q=(y*w+x)*4;
+     if(x<7||x>=17||y<8||y>=15||initial[q+3]===0)assert.deepEqual(brushed.subarray(q,q+4),initial.subarray(q,q+4));}
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(brushed.equals(pixels()));
+   get("undo").click();assert(initial.equals(pixels()));
+   // Protected-only brush/connected fill must not create undo history.
+   get("ink-reserve").checked=true;get("ink-reserve").emit("change");get("ink-cutoff").value="80";
+   let history=get("history").textContent;paint("#ffffff",1,[[8.5,10.5]]);
+   assert(initial.equals(pixels()));assert.equal(get("history").textContent,history);
+   // The reserve also applies to Normal and Multiply, and a canceled
+   // soft-tip preview must restore the exact pre-action raster and history.
+   get("glaze").value="normal";paint("#ff0000",5,[[7.5,10.5],[16.5,10.5]]);
+   assert.deepEqual(rgba(8,10),[80,20,30,255]);assert.deepEqual(rgba(9,10),[176,20,10,255]);assert.deepEqual(rgba(10,10),[255,0,0,255]);
+   get("undo").click();assert(initial.equals(pixels()));
+   get("glaze").value="multiply";get("color").value="#000000";get("hardness").value="50";
+   pointer("pointerdown",10.5,10.5);pointer("pointermove",15.5,10.5);
+   assert.deepEqual(rgba(10,10),[0,0,0,255]);assert.deepEqual(rgba(8,10),[80,20,30,255]);
+   pointer("pointercancel",15.5,10.5);assert(initial.equals(pixels()));
+   get("hardness").value="100";get("glaze").value="screen";history=get("history").textContent;
+   get("lock-alpha").checked=false;get("lock-alpha").emit("change");assert(get("ink-cutoff").disabled);
+   // Region fill keeps ordinary connected traversal even where the reserve
+   // prevents paint. Exact cutoff pixel is unchanged; partial and bright
+   // pixels reached through the same connected region receive their weights.
+   get("fill").click();assert(!get("ink-cutoff").disabled);
+   get("tolerance").value="0";get("color").value="#ffffff";
+   pointer("pointerdown",8.5,10.5);assert(initial.equals(pixels()));assert.equal(get("history").textContent,history);
+   get("tolerance").value="64";pointer("pointerdown",8.5,10.5);
+   const filled=pixels();checkAlpha(initial,filled);
+   assert.deepEqual(rgba(8,10),[80,20,30,255]);
+   assert.deepEqual(rgba(9,10),[176,148,138,255]);
+   assert.deepEqual(rgba(10,10),[255,255,255,255]);
+   assert.deepEqual(rgba(11,10),[35,40,45,255]);
+   // Undo/redo and inactive behavior for unrestricted new ink.
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(filled.equals(pixels()));
+   get("brush").click();assert(get("ink-reserve").disabled);
+   get("clear-selection").click();paint("#112233",3,[[23.5,23.5]]);
+   assert.deepEqual(rgba(23,23),[17,34,51,255]);get("undo").click();assert(filled.equals(pixels()));
+   get("eraser").click();assert(get("ink-reserve").disabled);get("size").value="3";stroke([[11.5,10.5]]);
+   assert.equal(rgba(11,10)[3],0);get("undo").click();assert(filled.equals(pixels()));
+   await get("draft").click();await waitDownload();const draft=download.blob;download=null;
+   get("reopen").files=[draft];await get("reopen").emit("change");assert(filled.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
-   for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";if(row.kind==="paint")paint(row.color,row.size,row.points);
+   for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";get("ink-reserve").checked=row.inkCutoff!=null;get("ink-cutoff").value=String(row.inkCutoff??80);if(row.kind==="paint")paint(row.color,row.size,row.points);
      else if(row.kind==="fill"){get("fill").click();get("color").value=row.color;get("tolerance").value=String(row.tolerance??0);pointer("pointerdown",...row.point);}
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
@@ -673,6 +737,35 @@ class ArtistPainterTests(unittest.TestCase):
                 for x in range(24):
                     if not (7<=x<17 and 8<=y<15) or current.getpixel((x,y))[3]==0:
                         self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_ink_reserve_soft_value_gate_and_guarded_revision(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        for filename in ("eye-a.png","eye-b.png"):
+            with Image.open(self.source/filename) as src: im=src.copy()
+            for x,rgba in ((8,(80,20,30,255)),(9,(96,40,20,255)),(10,(112,60,45,255)),(11,(35,40,45,255))):
+                im.putpixel((x,10),rgba)
+            im.save(self.source/filename)
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"ink-reserve")
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertNotEqual(candidate.tobytes(),current.tobytes())
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for y in range(24):
+                for x in range(24):
+                    a=current.getpixel((x,y))
+                    if not (7<=x<17 and 8<=y<15) or a[3]==0 or max(a[:3])<=80:
+                        self.assertEqual(candidate.getpixel((x,y)),a,(x,y))
         plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
         self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())
         project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])

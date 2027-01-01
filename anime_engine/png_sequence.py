@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -83,37 +84,63 @@ def _rgba_hash(frame):
     return digest.hexdigest()
 
 
+def _png_stamp(stream):
+    st = os.fstat(stream.fileno())
+    # mtime can be explicitly restored after an in-place write. Include
+    # metadata change time as a supplemental race check, not a pixel proof.
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
 def _decoded_png(root, name, size, remaining):
     with _open_contained(root, name) as stream:
-        stat = os.fstat(stream.fileno())
-        count = stat.st_size
+        before = _png_stamp(stream)
+        count = before[2]
         if not 0 < count <= remaining:
             fail("PNG sequence exceeds output byte budget or has an empty frame")
-        # Validate dimensions before decoding arbitrary local input.
-        with Image.open(stream) as image:
-            if (image.format != "PNG" or image.mode != "RGBA" or image.size != size or
-                    getattr(image, "n_frames", 1) != 1):
-                fail("expected one exact-size RGBA PNG frame")
-            image.load()
-            pixel_hash = _rgba_hash(image)
-            # Only alpha extrema are part of the receipt. RGB is still
-            # fully covered by the independent RGBA digest above.
-            alpha = list(image.getchannel("A").getextrema())
-        stream.seek(0)
-        digest = hashlib.sha256()
-        remaining_bytes = count
-        while remaining_bytes:
-            data = stream.read(min(CHUNK, remaining_bytes))
-            if not data:
-                fail("sequence PNG shrank during verification")
-            digest.update(data)
-            remaining_bytes -= len(data)
-        if stream.read(1):
-            fail("sequence PNG grew during verification")
-        after = os.fstat(stream.fileno())
-        if (stat.st_dev,stat.st_ino,stat.st_size,stat.st_mtime_ns) != (
-                after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns):
+
+        # Decode exactly the encoded byte snapshot hashed below. Decoding
+        # the live file and then seeking back to hash it can bind pixels
+        # from one revision to the encoded digest of another. A private
+        # temporary stream bounds extra RAM for large encoded PNGs and
+        # avoids writing new members into the cache/sequence being checked.
+        with (io.BytesIO() if count <= CHUNK else tempfile.TemporaryFile()) as payload:
+            digest = hashlib.sha256()
+            remaining_bytes = count
+            while remaining_bytes:
+                data = stream.read(min(CHUNK, remaining_bytes))
+                if not data:
+                    fail("sequence PNG shrank during verification")
+                if payload.write(data) != len(data):
+                    fail("sequence PNG could not snapshot complete frame")
+                digest.update(data)
+                remaining_bytes -= len(data)
+            del data
+            if stream.read(1):
+                fail("sequence PNG grew during verification")
+            if _png_stamp(stream) != before:
+                fail("sequence PNG changed during verification")
+            payload.seek(0)
+
+            # Validate dimensions before decoding arbitrary local input.
+            with Image.open(payload) as image:
+                if (image.format != "PNG" or image.mode != "RGBA" or image.size != size or
+                        getattr(image, "n_frames", 1) != 1):
+                    fail("expected one exact-size RGBA PNG frame")
+                image.load()
+                pixel_hash = _rgba_hash(image)
+                # Only alpha extrema are part of the receipt. RGB is still
+                # fully covered by the independent RGBA digest above.
+                alpha = list(image.getchannel("A").getextrema())
+
+        # Check the original open object and re-open the canonical relative
+        # path, so a replaced leaf cannot silently stand in for the snapshot.
+        # This is not a filesystem transaction; other guarded job scans and
+        # independent source comparisons still remain necessary.
+        if _png_stamp(stream) != before:
             fail("sequence PNG changed during verification")
+        with _open_contained(root, name) as current:
+            if _png_stamp(current) != before:
+                fail("sequence PNG changed during verification")
     return {"bytes": count, "png_sha256": digest.hexdigest(),
             "rgba_sha256": pixel_hash, "alpha_extrema": alpha}
 
