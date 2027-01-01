@@ -4,7 +4,11 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.59.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.60.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.60: precision artist navigation
+
+- The offline registered-cel painter adds a Hand tool for pointer-captured pan, a true 1:1 native-pixel-to-CSS-pixel display mode, and center-preserving fit zoom where scroll bounds allow. Navigation is display-only: brush coordinates, selection gates, history, registered artwork and guarded export remain native. Actual desktop and narrow Chromium mouse workflows verified; physical touch/stylus unverified. See `docs/ARTIST_PAINTER.md`. The renderer and acting examples are unchanged in this release.
 
 ## Version 0.59: planted-foot acting, stroke stabilizer and bounded cached export
 

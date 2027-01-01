@@ -32,7 +32,7 @@ const script=html.match(/<\/script><script>([\s\S]*?)<\/script>/)[1];
 assert.equal(crypto.createHash("sha256").update(script).digest("hex"),expected);
 const ids=new Map(),urls=new Map();let download=null,displayScale=.5,displayLeft=10,displayTop=20;
 class Element{
- constructor(tag){this.tagName=tag.toUpperCase();this.value="";this.textContent="";this.dataset={};this.events={};this.attrs={};this.style={};this.hidden=false;this.checked=false;this.disabled=false;this.children=[];if(tag==="canvas"){this.canvas=createCanvas(1,1);this.capture=null;}}
+ constructor(tag){this.tagName=tag.toUpperCase();this.value="";this.textContent="";this.dataset={};this.events={};this.attrs={};this.style={};this.hidden=false;this.checked=false;this.disabled=false;this.children=[];this.scrollLeft=0;this.scrollTop=0;this.clientLeft=1;this.clientTop=1;this.clientWidth=24;this.clientHeight=24;if(tag==="canvas"){this.canvas=createCanvas(1,1);this.capture=null;}}
  append(...items){this.children.push(...items);}
  setAttribute(k,v){this.attrs[k]=v;}
  addEventListener(k,cb){this.events[k]=cb;}
@@ -41,7 +41,7 @@ class Element{
  set width(x){this.canvas.width=x;}get width(){return this.canvas.width;}
  set height(x){this.canvas.height=x;}get height(){return this.canvas.height;}
  getContext(...a){return this.canvas.getContext(...a);}
- getBoundingClientRect(){return {left:displayLeft,top:displayTop,width:this.width*displayScale,height:this.height*displayScale};}
+ getBoundingClientRect(){return this.canvas?{left:displayLeft,top:displayTop,width:this.width*displayScale,height:this.height*displayScale}:{left:0,top:0,width:26,height:26};}
  setPointerCapture(i){this.capture=i;}hasPointerCapture(i){return this.capture===i;}
  releasePointerCapture(i){this.capture=null;}
  toBlob(...a){return this.canvas.toBlob(...a);}
@@ -157,6 +157,28 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    // Reopen actual draft and export again while preserving every alpha byte.
    await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");checkAlpha(initial,pixels());assert(fill.equals(pixels()));
+ }else if(mode==="navigation"){
+   // Display navigation must not allocate or mutate paint history/selection.
+   get("marquee").click();stroke([[7.2,8.1],[16.8,14.7]]);
+   const sel=get("selection-status").textContent;
+   get("pan").click();assert.equal(art.dataset.tool,"pan");
+   const sc=get("stage-scroll");sc.scrollLeft=40;sc.scrollTop=70;
+   pointer("pointerdown",8,9);assert.equal(art.dataset.panning,"true");assert(get("zoom").disabled);
+   pointer("pointermove",4,5,{pointerId:2});assert.equal(sc.scrollLeft,40);assert.equal(sc.scrollTop,70);
+   pointer("pointermove",4,5);assert.equal(sc.scrollLeft,42);assert.equal(sc.scrollTop,72);
+   get("zoom").value="z300";get("zoom").emit("change");assert.equal(get("zoom").value,"");
+   pointer("pointercancel",4,5);assert.equal(sc.scrollLeft,40);assert.equal(sc.scrollTop,70);
+   assert.equal(art.dataset.panning,"false");assert.equal(get("selection-status").textContent,sel);
+   pointer("pointerdown",8,9);pointer("pointermove",2,3);pointer("pointerup",0,1);
+   assert.equal(sc.scrollLeft,44);assert.equal(sc.scrollTop,74);
+   assert(initial.equals(pixels()));assert(get("download").disabled);assert(get("undo").disabled);
+   get("zoom").value="zNative";get("zoom").emit("change");assert.equal(get("stage").className,"stage zNative");
+   get("zoom").value="";get("zoom").emit("change");
+   paint("#2878dc",5,[[5.5,10.5],[20.5,10.5]]);
+   const painted=pixels();assert(!initial.equals(painted));assert.deepEqual(rgba(10,10),[40,120,220,255]);
+   get("undo").click();assert(initial.equals(pixels()));assert(!get("redo").disabled);
+   get("pan").click();pointer("pointerdown",12,12);pointer("pointerup",8,5);assert(!get("redo").disabled);
+   get("redo").click();assert(painted.equals(pixels()));assert.equal(get("selection-status").textContent,sel);
  }else if(mode==="selection"){
    // Select a native half-open rectangle by reverse drag. Marker is on
    // independent guide raster; it must not dirty the registered artwork.
@@ -782,9 +804,26 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     return [x,y];});
                 }""",points)
                 return result
-            brush_centers=[]
-            def stroke(points, stabilizer=0):
-                c=coords(points);page.mouse.move(*c[0]);page.mouse.down()
+            brush_centers=[];navigation=[]
+            def navstate():
+                return art.evaluate("""canvas=>{
+                  const s=canvas.closest('.stage-scroll'),a=canvas.getBoundingClientRect(),r=s.getBoundingClientRect();
+                  const x=r.left+s.clientLeft+s.clientWidth/2,y=r.top+s.clientTop+s.clientHeight/2;
+                  return {left:s.scrollLeft,top:s.scrollTop,maxLeft:s.scrollWidth-s.clientWidth,maxTop:s.scrollHeight-s.clientHeight,
+                    width:a.width,height:a.height,nativeWidth:canvas.width,nativeHeight:canvas.height,cx:x,cy:y,
+                    anchorX:Math.max(0,Math.min(1,(x-a.left)/a.width)),anchorY:Math.max(0,Math.min(1,(y-a.top)/a.height)),
+                    originX:a.left,originY:a.top};
+                }""")
+            def stroke(points, stabilizer=0, keep_view=False):
+                if keep_view:
+                    page.locator("#stage-scroll").scroll_into_view_if_needed()
+                    n=navstate()
+                    c=[[n["originX"]+p[0]*n["width"]/n["nativeWidth"],n["originY"]+p[1]*n["height"]/n["nativeHeight"]] for p in points]
+                    for x,y in c:
+                        assert 0<x<viewport[0] and 0<y<viewport[1]
+                        assert page.evaluate("""pt=>document.elementFromPoint(...pt)?.id==='art'""",[x,y]),(x,y)
+                else:c=coords(points)
+                page.mouse.move(*c[0]);page.mouse.down()
                 guide=page.locator("#stabilizer-guide")
                 centers=[]
                 def record_center():
@@ -823,12 +862,54 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     selections.append(msg)
                     if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-material.png"),full_page=True)
                 elif kind=="clear":click("clear-selection")
+                elif kind in ("zoom","hand"):
+                    before=displayed();sel=page.locator("#selection-status").inner_text();hist=page.locator("#history").inner_text()
+                    enabled=[page.locator("#"+k).is_enabled() for k in ("undo","redo","download")]
+                    page.locator("#stage-scroll").scroll_into_view_if_needed()
+                    if kind=="zoom":
+                        old=navstate()
+                        page.locator("#zoom").select_option(row["value"])
+                        new=navstate()
+                        if row["value"]=="zNative":
+                            assert new["width"]==new["nativeWidth"] and new["height"]==new["nativeHeight"],new
+                        # Reproject the old native center onto the new
+                        # viewport, tolerating browser's CSS-pixel rounding
+                        # or intentional clamping at its outer edge.
+                        for axis in ("X","Y"):
+                            side,maxSide,extent=("left","maxLeft","width") if axis=="X" else ("top","maxTop","height")
+                            want=new[side]+new["origin"+axis]+old["anchor"+axis]*new[extent]-new["c"+axis.lower()]
+                            assert abs(new[side]-min(new[maxSide],max(0,want)))<=1.1,(old,new,axis,want)
+                        navigation.append({"kind":kind,"zoom":row["value"],"before":old,"after":new})
+                    else:
+                        page.locator("#stage-scroll").focus();page.keyboard.press("h")
+                        assert page.locator("#pan").get_attribute("aria-pressed")=="true"
+                        old=navstate();x,y=old["cx"],old["cy"]
+                        dx,dy=row["delta"]
+                        assert page.evaluate("""pt=>document.elementFromPoint(...pt)?.id==='art'""",[x,y]),old
+                        page.mouse.move(x,y);page.mouse.down()
+                        assert art.get_attribute("data-panning")=="true" and not page.locator("#zoom").is_enabled()
+                        page.mouse.move(x+dx,y+dy,steps=3)
+                        during=navstate()
+                        for side,maximum,delta in (("left","maxLeft",dx),("top","maxTop",dy)):
+                            want=max(0,min(old[maximum],old[side]-delta))
+                            assert abs(during[side]-want)<=1.1,(old,during,side,want)
+                        assert (during["left"],during["top"])!=(old["left"],old["top"]),"hand must actually move viewport"
+                        if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-pan.png"))
+                        if row.get("cancel"):art.dispatch_event("pointercancel",{"pointerId":1,"isPrimary":True,"pointerType":"mouse"})
+                        page.mouse.up();new=navstate()
+                        if row.get("cancel"):assert (new["left"],new["top"])==(old["left"],old["top"]),(old,new)
+                        else:assert (new["left"],new["top"])==(during["left"],during["top"]),(during,new)
+                        assert art.get_attribute("data-panning")=="false" and page.locator("#zoom").is_enabled()
+                        navigation.append({"kind":kind,"cancel":bool(row.get("cancel")),"before":old,"during":during,"after":new})
+                    assert before==displayed() and sel==page.locator("#selection-status").inner_text()
+                    assert hist==page.locator("#history").inner_text()
+                    assert enabled==[page.locator("#"+k).is_enabled() for k in ("undo","redo","download")]
                 elif kind=="paint":
                     click("brush");control("lock-alpha",bool(row.get("lockAlpha",False)))
                     control("glaze",row.get("glaze","normal"));control("ink-reserve",row.get("inkCutoff") is not None)
                     control("ink-cutoff",row.get("inkCutoff",80));control("hardness",row.get("hardness",100));control("stabilizer",row.get("stabilizer",0))
                     control("opacity",row.get("opacity",100));control("size",row["size"]);control("color",row["color"])
-                    stroke(row["points"],row.get("stabilizer",0))
+                    stroke(row["points"],row.get("stabilizer",0),row.get("keep_view",False))
                 elif kind=="undo":click("undo")
                 elif kind=="redo":click("redo")
                 else:raise ValueError(f"unsupported browser recipe row: {kind}")
@@ -857,7 +938,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),"viewport overflow"
             assert not errors and not external,(errors,external)
             result={"actual_browser":True,"browser":browser.version,"viewport":list(viewport),
-                    "material_selections":selections,"geometric_selections":geometric,"stabilized_brush_centers":brush_centers,"source_overlay_pixels_excluded":True,
+                    "material_selections":selections,"geometric_selections":geometric,"stabilized_brush_centers":brush_centers,"navigation":navigation,"source_overlay_pixels_excluded":True,
                     "reopened_candidate_exact_rgba":inspect is not None,"filename":name,
                     "png_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),
                     "display_rgba_sha256":hashlib.sha256(final).hexdigest(),"external_requests":0,"page_errors":0}
@@ -1277,6 +1358,44 @@ class ArtistPainterTests(unittest.TestCase):
             for actual,want in zip(centers[3:],([8.5,10.5],[16.5,10.5])):
                 self.assertTrue(all(abs(a-b)<.15 for a,b in zip(actual,want)),centers)
             self.check_stabilizer(seed,out)
+
+    def test_native_hand_navigation_preserves_selection_history_and_revision(self):
+        seed=self.stabilizer_fixture();old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"navigation")
+        with Image.open(seed) as before,Image.open(out) as after:
+            self.assertEqual(after.getpixel((10,10)),(40,120,220,255))
+            for y in range(24):
+                for x in range(24):
+                    if not(7<=x<17 and 8<=y<15):self.assertEqual(after.getpixel((x,y)),before.getpixel((x,y)))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+
+    def test_hand_and_native_zoom_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        seed=self.stabilizer_fixture()
+        recipe=[{"kind":"select","points":[[7.2,8.1],[16.8,14.7]]},
+                {"kind":"zoom","value":"z300"},{"kind":"hand","delta":[-30,-30]},
+                {"kind":"hand","delta":[20,20],"cancel":True},{"kind":"zoom","value":"zNative"},
+                {"kind":"zoom","value":""},
+                {"kind":"paint","color":"#2878dc","size":3,"lockAlpha":True,"points":[[9.5,10.5],[13.5,10.5]]},
+                {"kind":"undo"},{"kind":"zoom","value":"z200"},{"kind":"hand","delta":[-20,-20]},
+                {"kind":"redo"}]
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"{width}.png";result=chromium_recipe(self.target/"01.html",out,recipe,binary,viewport=(width,height),inspect=self.root/f"{width}-inspect")
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            self.assertEqual(len(result["navigation"]),7)
+            with Image.open(seed) as a,Image.open(out) as b:
+                self.assertEqual(b.getpixel((10,10)),(40,120,220,255))
+                self.assertEqual(a.getchannel("A").tobytes(),b.getchannel("A").tobytes())
+                for y in range(24):
+                    for x in range(24):
+                        if not(7<=x<17 and 8<=y<15):self.assertEqual(a.getpixel((x,y)),b.getpixel((x,y)))
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

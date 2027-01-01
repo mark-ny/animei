@@ -8,6 +8,7 @@ import json
 
 CSS = r"""
 :root{color-scheme:dark;--bg:#111923;--panel:#192735;--line:#405665;--fg:#f1f5f6;--muted:#b6c9d1;--mint:#b1e6cc;--amber:#ffd58e}*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);margin:0;font:15px/1.48 system-ui,sans-serif}header,main{max-width:1440px;margin:auto;padding:18px clamp(12px,3vw,28px)}header{border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(23px,4vw,32px)}h2{font-size:19px}h3{font-size:15px}small,.muted{color:var(--muted)}code,p,small{overflow-wrap:anywhere}a{color:var(--mint)}.badge{color:var(--mint);font-weight:bold;font-size:12px;text-transform:uppercase;letter-spacing:.15em}.grid{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(260px,1fr);gap:14px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}button,select,input{font:inherit;background:#101c28;color:var(--fg);min-height:38px;border:1px solid var(--line);border-radius:6px;padding:6px}button{cursor:pointer;font-weight:600}button[disabled]{opacity:.45;cursor:not-allowed}button[aria-pressed=true],button.primary{background:var(--mint);color:#153324}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--amber);outline-offset:2px}input[type=range]{min-height:30px;width:100%;accent-color:var(--mint)}input[type=color]{width:56px;padding:3px;cursor:pointer}input[type=checkbox]{accent-color:var(--mint);min-height:auto;width:18px;height:18px;vertical-align:middle}label{font-weight:600;font-size:13px}.field{display:flex;flex-direction:column;gap:4px;margin:10px 0}.stage-scroll{overflow:auto;height:min(665px,70vh);background:#0c151d;border:1px solid var(--line);border-radius:6px;overscroll-behavior:contain}.stage{position:relative;width:100%;min-width:1px;margin:auto;isolation:isolate;background:repeating-conic-gradient(#a9acaa 0% 25%,#d2d5ce 0% 50%) 50%/24px 24px}.stage.z150{width:150%}.stage.z200{width:200%}.stage.z300{width:300%}.stage canvas{width:100%;height:auto;display:block}.stage .overlay{position:absolute;inset:0;pointer-events:none}.stage #art{cursor:crosshair;touch-action:none}.stage #onion{opacity:.7}.stage #pins{opacity:.9}.notice{padding:10px;margin:10px 0;background:#0d1823;border-left:3px solid var(--mint)}.notice[data-error=true]{border-color:#ffacac;color:#ffcbcb}.context{width:100%;height:auto;border-radius:7px;display:block;border:1px solid var(--line)}.split{display:grid;grid-template-columns:1fr 1fr;gap:8px}.meta{font:12px ui-monospace,monospace;word-break:break-all}#pin-list{font-size:13px;margin:5px 0;padding-left:20px}.track{padding:12px;border:1px solid var(--line);border-radius:7px;display:block;margin:10px 0;background:var(--panel)}[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr}.stage-scroll{height:min(540px,65vh)}}
+.stage.zNative{width:max-content}.stage.zNative canvas{width:auto}.stage #art[data-tool=pan]{cursor:grab}.stage #art[data-panning=true]{cursor:grabbing}.stage-scroll:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
 .stage #stabilizer-guide{position:absolute;inset:0;overflow:hidden;pointer-events:none}.stage #brush-center{position:absolute;width:12px;height:12px;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1.5px #17222b;transform:translate(-50%,-50%)}
 """
 
@@ -18,17 +19,20 @@ SCRIPT = r"""
  const [w,h]=d.entry.size, art=el("art"), onion=el("onion"), pins=el("pins");
  // Only the art canvas is ever exported. Reference and registration overlays are separate backing stores.
  for(const c of [art,onion,pins]){c.width=w;c.height=h;}
+ const scroll=el("stage-scroll"),stage=el("stage");
  const ctx=art.getContext("2d",{willReadFrequently:true}),oc=onion.getContext("2d"),pc=pins.getContext("2d");
  const tmp=document.createElement("canvas");tmp.width=w;tmp.height=h;const tc=tmp.getContext("2d");
  const refs=new Map(),roles=d.entry.roles,undo=[],redo=[];
  const limit=Math.max(1,Math.min(24,Math.floor(48*1024*1024/(12*w*h))));
- let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null,selection=null;
+ let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null,selection=null,zoom="";
  const MAX_LASSO_POINTS=512,MAX_LASSO_EDGE_CHECKS=4_000_000;
  function note(message,error=false){el("status").textContent=message;el("status").dataset.error=String(error);}
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance","hardness"])el(id).disabled=!ready||busy||!!stroke;
    el("stabilizer").disabled=!ready||busy||!!stroke||!(mode==="brush"||mode==="eraser");
+   el("zoom").disabled=!ready||busy||!!stroke;
+   art.dataset.tool=mode;art.dataset.panning=String(!!stroke?.pan);
    el("pressure").disabled=!ready||busy||!!stroke;
    const tonalReady=ready&&!busy&&!stroke&&(mode==="fill"||(mode==="brush"&&el("lock-alpha").checked));
    el("glaze").disabled=!tonalReady;
@@ -405,7 +409,7 @@ SCRIPT = r"""
    const target=glaze==="multiply"?base*tint/255:glaze==="screen"?255-(255-base)*(255-tint)/255:tint;
    return Math.round(base+(target-base)*amount);
  }
- function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee","lasso","material"])el(k).setAttribute("aria-pressed",String(k===mode));toggle();}
+ function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee","lasso","material","pan"])el(k).setAttribute("aria-pressed",String(k===mode));toggle();}
  // Four-connected region fill follows source color, not already-modified
  // values. A bounded queue visits each native pixel at most once: no stack
  // recursion and no allocations proportional to an untrusted input size.
@@ -444,8 +448,21 @@ SCRIPT = r"""
    else ctx.putImageData(image,0,0);
    remember(old);toggle();note("Recolored "+modified+" connected ink pixels; original silhouette alpha preserved.");
  }
+ // A hand drag is display navigation, not a paint action. Store only
+ // the initial CSS scroll offsets and client point; no pixel snapshot,
+ // selection change, undo entry, pressure estimate or guide redraw.
+ function panMove(e){
+   if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY))return;
+   scroll.scrollLeft=stroke.left+stroke.x-e.clientX;
+   scroll.scrollTop=stroke.top+stroke.y-e.clientY;
+ }
  function begin(e){
    if(!ready||busy||stroke||e.button!==0||e.isPrimary===false)return;
+   if(mode==="pan"){
+     if(!Number.isFinite(e.clientX)||!Number.isFinite(e.clientY))return;
+     e.preventDefault();stroke={id:e.pointerId,pan:true,x:e.clientX,y:e.clientY,left:scroll.scrollLeft,top:scroll.scrollTop};
+     art.setPointerCapture(e.pointerId);toggle();return;
+   }
    const p=position(e);if(!p)return;e.preventDefault();
    if(mode==="marquee"){
      stroke={id:e.pointerId,marquee:true,start:p,oldSelection:selection};
@@ -479,6 +496,7 @@ SCRIPT = r"""
  }
  function move(e){
    if(!stroke||e.pointerId!==stroke.id)return;e.preventDefault();
+   if(stroke.pan){panMove(e);return;}
    if(stroke.marquee){const p=position(e);if(p){selectRect(stroke.start,p);toggle();}return;}
    const points=typeof e.getCoalescedEvents==="function"?e.getCoalescedEvents():[];
    if(stroke.lasso){
@@ -490,6 +508,14 @@ SCRIPT = r"""
  }
  function end(e,cancel=false){
    if(!stroke||e.pointerId!==stroke.id)return;
+   if(stroke.pan){
+     const captured=stroke;
+     if(!cancel)panMove(e);
+     else{scroll.scrollLeft=captured.left;scroll.scrollTop=captured.top;}
+     stroke=null;
+     if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
+     toggle();return;
+   }
    if(stroke.marquee){
      const captured=stroke;stroke=null;
      if(cancel){selection=captured.oldSelection;selectionGuides();note("Canceled selection; retained previous boundary.");}
@@ -649,7 +675,7 @@ SCRIPT = r"""
  el("identity").textContent="Prepared handoff "+d.handoff_sha256+" · candidate "+d.entry.candidate;
  for(const pin of d.pins){const li=document.createElement("li");li.textContent=pin.id+" · "+pin.point.join(", ");el("pin-list").append(li);}
  if(typeof d.context==="string"&&d.context.startsWith("data:image/png;base64,"))el("context").src=d.context;
- for(const k of ["brush","eraser","fill","pick","marquee","lasso","material"])el(k).addEventListener("click",()=>select(k));
+ for(const k of ["brush","eraser","fill","pick","marquee","lasso","material","pan"])el(k).addEventListener("click",()=>select(k));
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
  el("lock-alpha").addEventListener("change",toggle);
@@ -657,7 +683,25 @@ SCRIPT = r"""
  el("ink-cutoff").addEventListener("input",()=>el("ink-cutoff-label").textContent=el("ink-cutoff").value+" / 255");
  el("material-feather").addEventListener("input",()=>el("material-feather-label").textContent=el("material-feather").value+" / 32");
  el("material-tolerance").addEventListener("input",()=>el("material-tolerance-label").textContent=el("material-tolerance").value+" / 64");
- el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
+ // All zoom modes only affect the CSS display size. Keep the native
+ // point at the viewport center (where scrolling permits), so an artist
+ // zooming into a selected region does not have to find it again. Native
+ // 1:1 means one native pixel per CSS pixel, not a device-pixel promise.
+ function zoomView(){
+   const input=el("zoom");
+   if(!ready||busy||stroke){input.value=zoom;return;}
+   const next=["z150","z200","z300","zNative"].includes(input.value)?input.value:"";
+   if(next===zoom)return;
+   const center=()=>{const v=scroll.getBoundingClientRect();return [v.left+scroll.clientLeft+scroll.clientWidth/2,v.top+scroll.clientTop+scroll.clientHeight/2];};
+   const [x,y]=center(),a=art.getBoundingClientRect();
+   const bound=(n)=>Math.max(0,Math.min(1,n));
+   const u=a.width>0?bound((x-a.left)/a.width):.5,v=a.height>0?bound((y-a.top)/a.height):.5;
+   zoom=next;input.value=zoom;stage.className="stage"+(zoom?" "+zoom:"");
+   const b=art.getBoundingClientRect(),[cx,cy]=center();
+   scroll.scrollLeft+=b.left+u*b.width-cx;
+   scroll.scrollTop+=b.top+v*b.height-cy;
+ }
+ el("zoom").addEventListener("change",zoomView);
  for(const k of ["size","opacity","hardness","tolerance","stabilizer"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+((k==="size"||k==="stabilizer")?" px":k==="tolerance"?" / 64":"%"));
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
  art.addEventListener("pointerup",e=>end(e));art.addEventListener("pointercancel",e=>end(e,true));art.addEventListener("lostpointercapture",e=>end(e,true));
@@ -667,7 +711,7 @@ SCRIPT = r"""
    if(["INPUT","TEXTAREA","SELECT"].includes(e.target?.tagName))return;
    const key=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&key==="z"){e.preventDefault();e.shiftKey?redoStep():undoStep();}
    else if((e.ctrlKey||e.metaKey)&&key==="y"){e.preventDefault();redoStep();}
-   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m","l","c"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee",l:"lasso",c:"material"}[key]);
+   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m","l","c","h"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee",l:"lasso",c:"material",h:"pan"}[key]);
    else if(key==="escape")clearSelection();
  });
  toggle();
@@ -682,11 +726,12 @@ SCRIPT = r"""
 BODY = """
 <header><div class="badge">Animei / artist painter</div><h1 id="title">Registered cel</h1><p id="summary"></p><small id="identity" class="meta"></small></header>
 <main class="grid"><section class="panel"><div class="toolbar" aria-label="Paint tools">
-<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button><button id="marquee" aria-pressed="false">Select rectangle · M</button><button id="lasso" aria-pressed="false">Freehand lasso · L</button><button id="material" aria-pressed="false">Sample material · C</button><button id="clear-selection" disabled>Clear selection</button>
+<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button><button id="marquee" aria-pressed="false">Select rectangle · M</button><button id="lasso" aria-pressed="false">Freehand lasso · L</button><button id="material" aria-pressed="false">Sample material · C</button><button id="clear-selection" disabled>Clear selection</button><button id="pan" aria-pressed="false">Hand · H</button>
 <label>Ink <input id="color" type="color" value="#263847"></label>
 <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
-<label>Zoom <select id="zoom"><option value="">Fit</option><option value="z150">150%</option><option value="z200">200%</option><option value="z300">300%</option></select></label></div>
-<div class="stage-scroll"><div class="stage" id="stage"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas><div id="stabilizer-guide" aria-hidden="true" hidden><span id="brush-center"></span></div></div></div>
+<label>Zoom <select id="zoom"><option value="">Fit width</option><option value="z150">150% of fit</option><option value="z200">200% of fit</option><option value="z300">300% of fit</option><option value="zNative">Native 1:1</option></select></label></div>
+<div class="stage-scroll" id="stage-scroll" tabindex="0" aria-label="Artwork viewport"><div class="stage" id="stage"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas><div id="stabilizer-guide" aria-hidden="true" hidden><span id="brush-center"></span></div></div></div>
+<small class="muted">Hand: drag to pan the zoomed canvas. Native 1:1 shows one image pixel per CSS pixel. Selection and artwork stay fixed.</small>
 <p id="selection-status" class="muted" role="status">Selection off · entire cel</p>
 <div class="toolbar"><span id="history" class="muted"></span><button id="draft" disabled>Save draft PNG</button><button class="primary" id="download" disabled>Download candidate PNG</button></div>
 <p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>

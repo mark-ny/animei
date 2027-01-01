@@ -34,6 +34,24 @@ publishing the fresh local output directory. No source file is modified.
 
 Each editor opens with the current registered drawing as its editable raster:
 
+- **Navigate without painting.** Fit width is the default; the 150%, 200%
+  and 300% zooms are multiples of that fitted display size. Choose
+  **Native 1:1** for exactly one drawing pixel per CSS pixel (device pixels
+  still depend on display density and browser zoom). Zoom changes only the
+  display; it never resamples or replaces the native canvas. The native
+  position at the viewport center stays approximately centered when the
+  available scroll range permits it; near an edge, the viewport clamps to
+  the scrollable limits instead. Choose **Hand** (**H**) and drag the
+  artwork to scroll the viewport; select **Brush** (**B**) or another
+  tool to resume working. Scrollbars, ordinary wheel scrolling and the
+  keyboard-focusable viewport remain available. The hand uses pointer
+  capture, so the drag works even when the pointer leaves the visible
+  canvas. Canceling a captured drag restores the starting scroll offsets
+  as far as the viewport bounds allow. A pan does not paint, alter the
+  selected native region, read a raster, add history, discard redo, or
+  change whether a candidate can be saved. Zoom is locked during active
+  pointer actions. Navigation works on actual desktop and narrow
+  Chromium mouse layouts; physical touch/stylus behavior is not verified.
 - Paint with a round brush or eraser, adjustable native-pixel width and opacity.
   Pen pressure varies width when the device actually supplies it. Pointer
   coordinates account for canvas display scaling. Mouse, touch and pen are
