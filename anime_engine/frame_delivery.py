@@ -135,11 +135,11 @@ class PreparedProject:
         return view.frame(index-view.start)
 
 
-def _collect(expected):
+def _collect(expected, *, validated=None):
     results = []
     total = 0
-    for root, header, view in expected:
-        records, size = job._scan(root, header, view)
+    for i,(root, header, view) in enumerate(expected):
+        records, size = job._scan(root, header, view,validated=None if validated is None else validated[i][0])
         if len(records) != view.frames:
             fail("frame job is incomplete; resume preparation first")
         total += size
@@ -177,7 +177,7 @@ def _validated(source, roots, scratch_parent):
             job._guard_source(src, files, expected[0][1])
             for root, token in identities.items():
                 job._guard_job(root, token)
-            if _collect(expected) != (collected, total):
+            if _collect(expected,validated=collected) != (collected, total):
                 fail("checkpoint jobs changed during delivery")
             # Detect changes during the second complete scan too, before
             # publication. As with frame_job, trusted/cooperative local cache

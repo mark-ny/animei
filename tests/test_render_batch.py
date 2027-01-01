@@ -193,6 +193,84 @@ b.prepare(sys.argv[1],sys.argv[2],max_new=11)
         self.assertFalse(out.exists());manifest.write_bytes(raw)
         self.assertEqual(batch.export(self.project,self.directory,out)["decoded_frames"],11)
 
+    def test_one_full_decode_per_frame_and_complete_hash_recheck(self):
+        self.create()
+        first=batch.prepare(self.project,self.directory,max_new=3)
+        original=frame_job._decoded_png
+        same=frame_job._same_encoded_png
+        with patch.object(frame_job,"_decoded_png",wraps=original) as decode, \
+             patch.object(frame_job,"_same_encoded_png",wraps=same) as bytecheck:
+            status=batch.prepare(self.project,self.directory,max_new=99)
+            # Decode 3 existing plus every 8 newly committed frame; each
+            # gets a second byte hash check, not a second full decode.
+            self.assertEqual(decode.call_count,11)
+            self.assertEqual(bytecheck.call_count,11)
+            self.assertEqual(status["new_frames"],8)
+        with patch.object(frame_job,"_decoded_png",wraps=original) as decode, \
+             patch.object(frame_job,"_same_encoded_png",wraps=same) as bytecheck:
+            status=batch.status(self.project,self.directory,recompute=True)
+            self.assertEqual(decode.call_count,11)
+            self.assertEqual(bytecheck.call_count,11)
+            self.assertEqual(status["recomputed_frames"],11)
+        self.assertEqual(first["verified_frames"],3)
+
+    @staticmethod
+    def _same_size_stamp_mutation(path):
+        before=path.stat();original=path.read_bytes()
+        # A fully readable same-length modification, even if only the PNG
+        # trailing bytes changed, must be refused before reporting/publish.
+        altered=original[:-1]+bytes([original[-1]^1]);path.write_bytes(altered)
+        os.utime(path,ns=(before.st_atime_ns,before.st_mtime_ns))
+        after=path.stat()
+        assert (before.st_size,before.st_mtime_ns,before.st_ino)==(after.st_size,after.st_mtime_ns,after.st_ino)
+        return original,before
+
+    def test_final_hash_recheck_rejects_same_size_and_mtime_mutation(self):
+        self.create();batch.prepare(self.project,self.directory,max_new=3)
+        png=self.directory/"job-01/frame_000001/pixels.png"
+        actual=batch._scan_all;old=[]
+        def change_after_initial(*args,**kwargs):
+            result=actual(*args,**kwargs)
+            if kwargs.get("validated") is None:old.extend(self._same_size_stamp_mutation(png))
+            return result
+        with patch.object(batch,"_scan_all",change_after_initial):
+            with self.assertRaisesRegex(ValueError,"byte hash changed"):
+                batch.status(self.project,self.directory)
+        png.write_bytes(old[0]);os.utime(png,ns=(old[1].st_atime_ns,old[1].st_mtime_ns))
+        self.assertEqual(batch.status(self.project,self.directory)["verified_frames"],3)
+        # A valid new-frame commit is also protected during final rescan.
+        target=self.directory/"job-01/frame_000003/pixels.png"
+        commit=frame_job._commit_frame;changed=[]
+        def mutate_new(*a,**kw):
+            result=commit(*a,**kw)
+            if target.exists() and not changed:changed.extend(self._same_size_stamp_mutation(target))
+            return result
+        with patch.object(frame_job,"_commit_frame",mutate_new):
+            with self.assertRaisesRegex(ValueError,"byte hash changed"):
+                batch.prepare(self.project,self.directory,max_new=1)
+        target.write_bytes(changed[0]);os.utime(target,ns=(changed[1].st_atime_ns,changed[1].st_mtime_ns))
+        self.assertEqual(batch.status(self.project,self.directory)["verified_frames"],4)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg unavailable")
+    def test_final_hash_recheck_refuses_post_encode_mutation(self):
+        self.create();batch.prepare(self.project,self.directory)
+        png=self.directory/"job-02/frame_000001/pixels.png";actual=frame_delivery.render;old=[]
+        def mutate(*a,**kw):
+            result=actual(*a,**kw);old.extend(self._same_size_stamp_mutation(png));return result
+        out=self.root/"movie.mp4"
+        with patch.object(frame_delivery,"render",mutate):
+            with self.assertRaisesRegex(ValueError,"byte hash changed"):
+                batch.export(self.project,self.directory,out)
+        self.assertFalse(out.exists())
+        png.write_bytes(old[0]);os.utime(png,ns=(old[1].st_atime_ns,old[1].st_mtime_ns))
+        with patch.object(frame_job,"_decoded_png",wraps=frame_job._decoded_png) as decode, \
+             patch.object(frame_job,"_same_encoded_png",wraps=frame_job._same_encoded_png) as check, \
+             patch.object(frame_job.PreparedRange,"frame",autospec=True,side_effect=frame_job.PreparedRange.frame) as encode:
+            self.assertEqual(batch.export(self.project,self.directory,out)["decoded_frames"],11)
+            self.assertEqual(decode.call_count,11);self.assertEqual(check.call_count,11)
+            # Encoding still decodes and validates each actual frame.
+            self.assertEqual(encode.call_count,11)
+
     def test_actual_budget_exhaustion_preserves_committed_prefix(self):
         # Original high-entropy diagnostic RGB values force native PNG
         # compression to consume the small cap, not a mocked disk failure.

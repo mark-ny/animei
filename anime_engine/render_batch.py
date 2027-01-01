@@ -195,12 +195,12 @@ def _open_batch(source, directory):
         yield root,saved,roots,tokens,headers,work,guard
 
 
-def _scan_all(saved, roots, headers):
+def _scan_all(saved, roots, headers, *, validated=None):
     values = []
     total = 0
     incomplete = False
-    for root,(header,view) in zip(roots,headers,strict=True):
-        records,size = job._scan(root,header,view)
+    for i,(root,(header,view)) in enumerate(zip(roots,headers,strict=True)):
+        records,size = job._scan(root,header,view,validated=None if validated is None else validated[i][0])
         if incomplete and records:
             fail("out-of-order batch records; prepare ranges in order or create a new batch")
         incomplete |= len(records) != view.frames
@@ -223,7 +223,7 @@ def status(source,directory,*,recompute=False):
                     if job._rgba_hash(view.frame(i,patch_cache=cache)) != row["png"]["rgba_sha256"]:
                         fail("cached frame differs from independent source evaluation")
         guard()
-        if _scan_all(saved,roots,headers) != scanned:
+        if _scan_all(saved,roots,headers,validated=scanned) != scanned:
             fail("render batch changed during verification")
         guard()
         return _status(root,saved,scanned,recomputed=sum(len(r) for r,_ in scanned) if recompute else 0)
@@ -248,7 +248,7 @@ def prepare(source,directory,*,max_new=300):
             if completed==max_new:
                 break
         guard()
-        if _scan_all(saved,roots,headers)!=scanned:
+        if _scan_all(saved,roots,headers,validated=scanned)!=scanned:
             fail("render batch changed during preparation")
         guard()
         return _status(root,saved,scanned,new_frames=completed)

@@ -97,6 +97,28 @@ class FrameJobTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'fresh MP4'):export(self.project,self.job,output)
         with self.assertRaisesRegex(ValueError,'outside the frame job'):export(self.project,self.job,self.job/'internal.mp4')
 
+    def test_final_encoded_recheck_prevents_same_size_restamped_mutation(self):
+        self.begin(2)
+        png=self.job/'frame_000000/pixels.png';before=png.stat();raw=png.read_bytes()
+        old_scan=frame_job._scan
+        def mutate_after_initial(*a,**kw):
+            result=old_scan(*a,**kw)
+            if kw.get('validated') is None:
+                png.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+                os.utime(png,ns=(before.st_atime_ns,before.st_mtime_ns))
+                after=png.stat()
+                self.assertEqual((before.st_size,before.st_mtime_ns,before.st_ino),
+                                 (after.st_size,after.st_mtime_ns,after.st_ino))
+            return result
+        with patch.object(frame_job,'_scan',mutate_after_initial):
+            with self.assertRaisesRegex(ValueError,'byte hash changed'):
+                verify(self.project,self.job)
+        png.write_bytes(raw);os.utime(png,ns=(before.st_atime_ns,before.st_mtime_ns))
+        with patch.object(frame_job,'_decoded_png',wraps=frame_job._decoded_png) as decode, \
+             patch.object(frame_job,'_same_encoded_png',wraps=frame_job._same_encoded_png) as check:
+            self.assertEqual(verify(self.project,self.job,recompute=True)['recomputed_frames'],2)
+            self.assertEqual((decode.call_count,check.call_count),(2,2))
+
     def test_abrupt_killed_worker_then_resume(self):
         marker=self.root/'committed'
         # Test-owned subprocess stops after one real atomic frame commit;

@@ -25,7 +25,7 @@ request. Paint and save each numbered candidate in a separate `drawings/`
 folder. The exact numbered filename appears in the editor. Leave the
 prepared pass unchanged; artist drafts can be saved/reopened separately.
 See [native painter instructions](ARTIST_PAINTER.md) for exact coordinates,
-brushes, color sampling, onion guides, undo and draft handling.
+brushes, silhouette-locked recoloring, connected region fill, color sampling, onion guides, undo and draft handling.
 
 The brush and eraser now use **per-stroke opacity**. At 50% opacity, retracing
 or adding pointer samples inside one continuous stroke does not repeatedly

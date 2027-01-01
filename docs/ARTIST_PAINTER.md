@@ -40,8 +40,22 @@ Each editor opens with the current registered drawing as its editable raster:
   handled by pointer events; canceled strokes restore their previous state.
   Translucent opacity is applied once per whole stroke, not per input
   sample; intentionally separate strokes may accumulate.
+- Enable **Lock silhouette** when painting shadows, tint or rim lighting over
+  existing ink. Brush color changes are clipped to the pre-stroke visible
+  raster, with the existing alpha kept at every pixel (including antialiased
+  edges). Turn this off to add new ink or erase. It is an alpha protection tool,
+  not a semantic character-part selection: a brush crossing two visible areas
+  may recolor both.
+- **Region fill** recolors only the four-connected visible region whose color
+  and alpha are within the selected 0–64 channel tolerance of the picked
+  pixel. At 0 only the exact displayed color matches; start with a low value
+  near fine ink boundaries. Opacity blends the selected color into the
+  existing pixels without changing their alpha. Disconnected identical colors
+  and transparent background are never filled. Fill is one undoable action;
+  it can cross a connected similarly colored boundary at higher tolerances.
+  Canvas displayed RGBA determines matching; it is not a vector flood fill.
 - Select an ink color or sample a color from the artwork itself. Use **B**, **E**,
-  **I** for brush, eraser, picker; **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** or
+  **F**, **I** for brush, eraser, region fill, picker; **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** or
   **Ctrl/Cmd+Y** for undo/redo. Buttons also provide undo/redo.
 - Toggle blue and pink previous/following onion silhouettes and registration
   crosshairs independently. These live on different canvas backing stores;
@@ -152,6 +166,63 @@ project-review interval comprises frames 36, 37, 38 and 39; only frames
 pass through the actual drawing interface, not a new major character acting
 sequence, a quality score, or a human visual acceptance claim.
 
+## Silhouette-safe palette finishing (original native exercise)
+
+In a held character drawing, a palette or reflected-light adjustment should not
+alter the underlying outline registration, even at partially transparent edge
+pixels. The native painter can now adjust contiguous ink colors and brush tint
+without flattening the differently registered eye, brow and mouth drawings.
+This exercise uses `head-art` in the existing original courier reaction shot,
+not a new generated character or a live preview of the full animation.
+
+Build the original reaction portrait as above, then choose project frames
+`[12,18)` (the near-angle head hold) in the source-bound Artist Workspace.
+Use the following local request, prepared as the workspace request or directly
+with the independent `project_cels prepare` command:
+
+```json
+{"version":1,"shot":"reaction","start":12,"end":18,"layers":[{"layer":"head-art","pins":[{"id":"forehead-register","point":[530,490]}, {"id":"neck-register","point":[520,950]}]}]}
+```
+
+Open the prepared painter. Use region fill at low tolerance/opacity on the
+existing blue-green hair highlights, then lock the silhouette and draw a
+subtle directional rim on the right top hair contour. Start with a low
+opacity and small width. Keep the rest of the character and its separate
+facial tracks unchanged. For the reproducible optional **native test backend**
+(not a browser/stylus claim), save the following local recipe as
+`recolor-recipe.json` and use `native_handler` as in the original exercise:
+
+```json
+[
+ {"kind":"fill","color":"#a6ad91","opacity":40,"tolerance":4,"point":[550.5,225.5]},
+ {"kind":"fill","color":"#678c92","opacity":37,"tolerance":7,"point":[360.5,365.5]},
+ {"kind":"paint","color":"#b3ae80","size":5,"opacity":32,"lockAlpha":true,"points":[[650.0,212.0],[664.0,220.0],[680.0,230.0],[689.0,238.0],[701.0,250.0],[709.0,260.0],[716.0,270.0],[721.0,280.0],[726.0,290.0],[730.0,300.0],[733.0,310.0],[735.0,320.0],[737.0,330.0],[737.0,340.0],[739.0,350.0],[740.0,360.0],[741.0,370.0],[742.0,380.0]]},
+ {"kind":"paint","color":"#a1b7a8","size":3,"opacity":42,"lockAlpha":true,"points":[[513.0,220.0],[548.0,223.0],[577.0,231.0],[605.0,239.0],[633.0,253.0]]}
+]
+```
+
+```sh
+python -m anime_engine.project_cels prepare reaction/project.json request.json --out handoff
+python -m anime_engine.artist_painter reaction/project.json request.json handoff --out painter
+mkdir drawings
+PYTHONPATH=tests:. python -c 'from test_artist_painter import native_handler; native_handler("painter/01.html", "drawings/01.png", "recipe", "recolor-recipe.json")'
+python -m anime_engine.project_cels plan reaction/project.json request.json handoff drawings --out review
+# Inspect native review images, then accept only the exact reviewed plan SHA.
+```
+
+On the measured native Canvas backend, this 1080×1920 head drawing changed
+9,217 local RGBA pixels, including 602 partially transparent edge pixels,
+with the complete alpha channel (2,073,600 samples) identical. All 1,808,610
+fully transparent pixels retained their exact original RGBA, and no changed
+pixel appeared below the intended hair region (`y >= 475`). These are actual
+local PNG byte comparisons, not a claim about automatic aesthetic correctness.
+
+The authoritative project pass retains the existing review and approval
+requirements; color controls do not bypass source validation, candidate PNG
+checks or explicit isolated application. Use a fresh review for every revised
+candidate. These are palette-finishing tools, not an automated anatomy, edge
+repair or lighting renderer.
+
 ## Bounds, safety, and remaining limitations
 
 The current source guard allows one to four registered standalone held-cel
@@ -161,7 +232,9 @@ aggregate page budget. Local PNGs are at most 32 MiB, matching the exact
 registered dimensions; the import checks PNG structure, CRCs, color format,
 rejects animation and bounds decompression to the exact scanline allocation.
 Undo history is capped at 24 snapshots and a conservative 48 MiB nominal
-history allowance (at least one local state). This is not a guarantee on total
+history allowance (at least one local state). Region fill uses a bounded
+5-byte-per-native-pixel visit queue and visited mask, plus two RGBA snapshots;
+there is no unbounded recursion or scan outside the registered image. This is not a guarantee on total
 browser RAM, decode allocations or a different workstation; use the existing
 ORA editor route if the page or a normal browser's resources are insufficient.
 
@@ -172,7 +245,7 @@ external script, form action, model or cloud service is invoked. Output
 contains actual original reference art, so keep private character work
 private. Nothing is uploaded or applied automatically.
 
-The native painter is intentionally a small brush/eraser cel tool, not a
+The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
 Krita replacement. It has no stroke smoothing, selection tools, editable
 vector paths or full-project live composition. Tests include actual generated

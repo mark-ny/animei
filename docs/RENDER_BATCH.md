@@ -164,3 +164,7 @@ checks render integrity, not professional character quality. The ordinary
 sequence above completes in planned work slices; the dedicated interruption
 test kills only its own worker process after observing a committed frame,
 then resumes from the verified prefix rather than salvaging a partial MP4.
+
+For the optimized final exact-byte recheck, why it is safe within the existing
+locked local-cache model, measurable decode counts, and reproducible benchmark
+procedure, see [Exact-byte final checkpoint rechecks](CHECKPOINT_RECHECK.md).

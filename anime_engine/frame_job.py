@@ -24,7 +24,7 @@ from .core import fail,integer
 from .png_sequence import (_canonical_existing,_new_directory,_write_png,_decoded_png,_rgba_hash,
                            MAX_FRAMES)
 from .preview import PreviewRange
-from .project_bundle import _rename_noreplace,_open_contained
+from .project_bundle import _rename_noreplace,_open_contained,_fdstamp,_transfer
 from .project_history import _canonical,_digest,MAX_RECORD_BYTES
 from .render_config import environment_flags
 from .rendering import make_cache,render
@@ -151,7 +151,31 @@ def _receipt(header,view,index,decoded):
     return value
 
 
-def _scan(root,header,view):
+def _same_encoded_png(root,name,validated,remaining):
+    """Re-read all bounded encoded bytes, after this operation decoded them.
+
+    The comparison target is an in-memory receipt from an actual successful
+    decode, never a receipt read freshly from the cache without validation.
+    Same-length and same-timestamp modifications still change the digest.
+    Do not replace this with stat-based memoization or a checksum from disk.
+    """
+    with _open_contained(root,name) as stream:
+        before=_fdstamp(stream)
+        if not 0<before[2]<=remaining or before[2]!=validated['bytes']:
+            fail('cached PNG byte count changed during operation')
+        digest=_transfer(stream,None,before[2])
+        if _fdstamp(stream)!=before or digest!=validated['png_sha256']:
+            fail('cached PNG byte hash changed during operation')
+    return validated
+
+
+def _scan(root,header,view,*,validated=None):
+    """Fully decode on the first scan; recheck exact encoded bytes on the last.
+
+    `validated` is internal only: prior successful decode/commit receipts
+    from this same operation while all job locks are held. All layout,
+    bounded byte count, receipt reconstruction and source checks remain.
+    """
     stored,info=_read(root,HEADER,MAX_RECORD_BYTES)
     _check_header(stored)
     if stored!=header:fail('stale frame job source, range or engine context; create a new job')
@@ -167,6 +191,8 @@ def _scan(root,header,view):
     indices.sort()
     if indices!=list(range(len(indices))) or len(indices)>view.frames:
         fail('frame job has missing middle or out-of-range frame; create a new job')
+    if validated is not None and len(indices)!=len(validated):
+        fail('cached frame count changed during operation')
     records=[]
     for index in indices:
         name=_frame_dir(index)
@@ -174,7 +200,13 @@ def _scan(root,header,view):
             fail('incomplete or unexpected frame record; create a new job')
         row,meta=_read(root,name+'/'+RECORD,MAX_RECEIPT_BYTES)
         total+=meta['bytes']
-        decoded=_decoded_png(root,name+'/'+PNG,view.size,min(MAX_FRAME_BYTES,header['job_max_bytes']-total))
+        remaining=min(MAX_FRAME_BYTES,header['job_max_bytes']-total)
+        if validated is None:
+            decoded=_decoded_png(root,name+'/'+PNG,view.size,remaining)
+        else:
+            if row!=validated[index]:
+                fail('cached frame receipt changed during operation')
+            decoded=_same_encoded_png(root,name+'/'+PNG,validated[index]['png'],remaining)
         if row!=_receipt(header,view,index,decoded):
             fail('cached frame receipt or pixel hash mismatch; create a new job')
         total+=decoded['bytes'];records.append(row)
@@ -222,7 +254,7 @@ def _prepare(root,identity,src,files,header,view,work,max_new):
         records.append(receipt);total+=added
     # Detect a concurrent source change or cache mutation before reporting.
     _guard_source(src,files,header);_guard_job(root,identity)
-    verified,actual=_scan(root,header,view)
+    verified,actual=_scan(root,header,view,validated=records)
     if verified!=records or total!=actual:fail('frame job changed during preparation')
     return _report(header,verified,actual,len(verified)-initial)
 
@@ -280,7 +312,7 @@ def verify(source,job,*,recompute=False):
                 if _rgba_hash(frame)!=row['png']['rgba_sha256']:
                     fail('cached frame differs from independent source evaluation')
         _guard_source(src,files,header);_guard_job(root,identity)
-        if _scan(root,header,view)!=(records,total):fail('frame job changed during verification')
+        if _scan(root,header,view,validated=records)!=(records,total):fail('frame job changed during verification')
         return {**_report(header,records,total),'valid':True,'recomputed_frames':len(records) if recompute else 0}
 
 
@@ -323,7 +355,7 @@ def export(source,job,output):
         movie=work/'out.mp4';result=render(prepared,movie,cache_mib=0)
         if not 0<movie.stat().st_size<=MAX_EXPORT_BYTES:fail('verified MP4 exceeds final export byte cap')
         _guard_source(src,files,header);_guard_job(root,identity)
-        if _scan(root,header,view)!=(records,total):fail('frame job changed during export')
+        if _scan(root,header,view,validated=records)!=(records,total):fail('frame job changed during export')
         # Derive the report while the private validated source snapshot
         # still exists. Nothing after publishing depends on temporary paths.
         report={**result,**prepared.report(),'output':str(target),'job_sha256':header['sha256'],

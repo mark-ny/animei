@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.50.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.51.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.51: silhouette-safe recoloring and faster verified checkpoint checks
+
+- In the offline native cel painter, lock a silhouette to recolor existing visible ink or fill a connected visible region with a bounded color tolerance. The original alpha, disconnected regions, candidate review and explicit guarded application remain protected. See `docs/ARTIST_PAINTER.md` and `docs/ARTIST_PASS.md`. Native Canvas operations are tested; real browser/stylus acceptance remains unverified.
+- Verify each committed native PNG through actual decoding and use an exact bounded encoded-byte SHA-256 recheck during the final guard of the same locked operation. This avoids a redundant full decode without trusting timestamps alone, preserving source identity, byte caps, independent recomposition and exact audio/video export. See `docs/CHECKPOINT_RECHECK.md`. No universal speed or memory guarantee.
 
 ## Version 0.50: gatehouse acting, cohesive artist passes and resumable render batches
 

@@ -124,9 +124,42 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    get("undo").click();assert(brush.equals(pixels()));
    get("brush").click();pointer("pointerdown",12.5,20.5);pointer("pointermove",16.5,20.5);pointer("pointercancel",16.5,20.5);
    assert(brush.equals(pixels()),"cancel of translucent preview did not restore pixels");
+ }else if(mode==="recolor"){
+   const checkAlpha=(before,after)=>{for(let i=3;i<before.length;i+=4)assert.equal(after[i],before[i],"silhouette alpha changed at "+((i-3)/4));};
+   get("lock-alpha").checked=true;get("opacity").value="50";
+   paint("#56789a",4,[[.5,10.5],[9.5,10.5],[23.5,10.5],[9.5,10.5],[23.5,10.5]]);
+   const locked=pixels();assert(!initial.equals(locked));checkAlpha(initial,locked);
+   assert.deepEqual(rgba(12,10),[126,111,111,255]);assert.equal(rgba(23,10)[3],0);
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(locked.equals(pixels()));
+   get("eraser").click();stroke([[12.5,10.5]]);assert(locked.equals(pixels()));assert.match(get("status").textContent,/Turn it off to erase/);
+   get("brush").click();pointer("pointerdown",12.5,10.5);pointer("pointermove",16.5,10.5);pointer("pointercancel",16.5,10.5);
+   assert(locked.equals(pixels()));get("undo").click();assert(initial.equals(pixels()));
+   // A locked brush can recolor antialiased or very low-alpha existing ink,
+   // but can't enlarge the silhouette. Undo restores its exact display.
+   get("opacity").value="100";paint("#fdbb88",3,[[1.5,1.5]]);
+   const edge=pixels();checkAlpha(initial,edge);assert(!initial.equals(edge));
+   assert.equal(rgba(0,1)[3],1);assert.equal(rgba(1,1)[3],13);assert.equal(rgba(0,0)[3],0);
+   get("undo").click();assert(initial.equals(pixels()));
+   // Fill over a single seed's connected visible region, deliberately
+   // excluding transparent void, a same-color disconnected island, and a
+   // near-color pixel until tolerance is increased.
+   get("lock-alpha").checked=false;get("opacity").value="100";get("color").value="#445566";get("fill").click();
+   get("tolerance").value="0";pointer("pointerdown",8.5,6.5);const exactFill=pixels();checkAlpha(initial,exactFill);
+   assert.deepEqual(rgba(8,6),[68,85,102,255]);assert.deepEqual(rgba(9,7),[168,103,69,255]);
+   assert.deepEqual(rgba(1,15),[165,102,68,255]);assert.deepEqual(rgba(13,9),[220,200,180,255]);
+   get("undo").click();assert(initial.equals(pixels()));
+   get("tolerance").value="4";get("opacity").value="50";pointer("pointerdown",8.5,6.5);const fill=pixels();checkAlpha(initial,fill);
+   assert.deepEqual(rgba(8,6),[117,94,85,255]);assert.deepEqual(rgba(9,7),[118,94,86,255]);
+   assert.deepEqual(rgba(1,15),[165,102,68,255]);assert.deepEqual(rgba(13,9),[220,200,180,255]);
+   pointer("pointerdown",23.5,23.5);assert(fill.equals(pixels()));assert.match(get("status").textContent,/cannot paint transparent/);
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(fill.equals(pixels()));
+   // Reopen actual draft and export again while preserving every alpha byte.
+   await get("draft").click();await waitDownload();const draft=download.blob;download=null;
+   get("reopen").files=[draft];await get("reopen").emit("change");checkAlpha(initial,pixels());assert(fill.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
-   for(const row of recipe){get("opacity").value=String(row.opacity??100);if(row.kind==="paint")paint(row.color,row.size,row.points);
+   for(const row of recipe){get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;if(row.kind==="paint")paint(row.color,row.size,row.points);
+     else if(row.kind==="fill"){get("fill").click();get("color").value=row.color;get("tolerance").value=String(row.tolerance??0);pointer("pointerdown",...row.point);}
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
      else throw Error("unknown trusted test recipe");}
@@ -243,6 +276,34 @@ class ArtistPainterTests(unittest.TestCase):
             self.assertIn(im.getpixel((12,20))[3],(127,128))
             self.assertEqual(im.getpixel((0,1)),(209,33,142,1))
             self.assertEqual(im.getpixel((22,3)),(88,123,14,0))
+
+    def test_native_recolor_and_connected_fill_guarded_revision(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        for filename in ("eye-a.png","eye-b.png"):
+            with Image.open(self.source/filename) as src: im=src.copy()
+            # Separate same-color visible island, adjacent near-color ink,
+            # and distinctly different interior swatch. Existing transparent
+            # hidden RGB samples and low-alpha edge colors are retained.
+            im.putpixel((1,15),(165,102,68,255));im.putpixel((9,7),(168,103,69,255))
+            im.putpixel((13,9),(220,200,180,255));im.save(self.source/filename)
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"recolor")
+        with Image.open(out) as candidate, Image.open(seed) as current:
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for point in ((1,15),(13,9),(0,1),(1,1),(22,3),(23,23)):
+                self.assertEqual(candidate.getpixel(point),current.getpixel(point),point)
+            self.assertNotEqual(candidate.getpixel((8,6)),current.getpixel((8,6)))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
