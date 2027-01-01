@@ -97,6 +97,105 @@ class FrameJobTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'fresh MP4'):export(self.project,self.job,output)
         with self.assertRaisesRegex(ValueError,'outside the frame job'):export(self.project,self.job,self.job/'internal.mp4')
 
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg unavailable')
+    def test_export_preflight_deferred_actual_decode_and_complete_coverage(self):
+        self.begin(8)
+        output=self.root/'cached.mp4'
+        # A hypothetical future renderer returning early must never make the
+        # preflight claims into a published, supposedly verified export.
+        def short_encode(view,movie,**kw):
+            view.frame(0)
+            movie.write_bytes(b'private output')
+            return {}
+        with patch.object(frame_job,'render',short_encode):
+            with self.assertRaisesRegex(ValueError,'did not decode every'):
+                export(self.project,self.job,output)
+        self.assertFalse(output.exists())
+        def out_of_order(view,movie,**kw):
+            view.frame(1)
+        with patch.object(frame_job,'render',out_of_order):
+            with self.assertRaisesRegex(ValueError,'exactly once in order'):
+                export(self.project,self.job,output)
+        self.assertFalse(output.exists())
+        with patch.object(frame_job,'_decoded_png',wraps=frame_job._decoded_png) as decode, \
+             patch.object(frame_job,'_same_encoded_png',wraps=frame_job._same_encoded_png) as check, \
+             patch.object(frame_job.PreparedRange,'frame',autospec=True,side_effect=frame_job.PreparedRange.frame) as encoded:
+            self.assertEqual(export(self.project,self.job,output)['decoded_frames'],8)
+            self.assertEqual((decode.call_count,check.call_count,encoded.call_count),(0,16,8))
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),'FFmpeg unavailable')
+    def test_export_refuses_forged_png_claims_and_predecode_mutation(self):
+        self.begin(8)
+        folder=self.job/'frame_000000';png=folder/'pixels.png';receipt=folder/'record.json'
+        before=png.stat();raw=png.read_bytes();original=receipt.read_bytes()
+        output=self.root/'cached.mp4'
+        def save_claim(field,value):
+            row=json.loads(original);row['png'][field]=value
+            row['sha256']=frame_job._digest({k:v for k,v in row.items() if k!='sha256'})
+            receipt.write_bytes(frame_job._canonical(row))
+        for field,value in [('bytes',True),('bytes',2**60),('alpha_extrema',[0,256]),
+                            ('alpha_extrema',[False,255]),('rgba_sha256','bad')]:
+            with self.subTest(field=field,value=value):
+                save_claim(field,value)
+                with patch.object(frame_job,'render',side_effect=AssertionError('invalid receipt reached renderer')):
+                    with self.assertRaisesRegex(ValueError,'PNG receipt'):
+                        export(self.project,self.job,output)
+                self.assertFalse(output.exists())
+        # Syntactically valid pixel claims can pass encoded preflight, but
+        # actual RGBA must establish the claimed pixels AND alpha extrema.
+        for field,value in [('rgba_sha256','0'*64),('alpha_extrema',[5,7])]:
+            with self.subTest(field=field):
+                save_claim(field,value)
+                with self.assertRaisesRegex(ValueError,'pixels changed'):
+                    export(self.project,self.job,output)
+                self.assertFalse(output.exists())
+        # A coherent replacement encoded hash alone must never make an RGB
+        # image or a PNG of the wrong dimensions eligible for export.
+        for bad_image in (Image.new('RGB',(32,48)),Image.new('RGBA',(2,2))):
+            bad_image.save(png)
+            bad=png.read_bytes();row=json.loads(original)
+            row['png']['bytes']=len(bad)
+            row['png']['png_sha256']=hashlib.sha256(bad).hexdigest()
+            row['sha256']=frame_job._digest({k:v for k,v in row.items() if k!='sha256'})
+            receipt.write_bytes(frame_job._canonical(row))
+            with self.assertRaisesRegex(ValueError,'format changed'):
+                export(self.project,self.job,output)
+            self.assertFalse(output.exists())
+        png.write_bytes(raw);receipt.write_bytes(original)
+        actual=frame_job.render
+        def replace_during_encoding(*a,**kw):
+            # Same length, restored mtime, different encoded bytes; fail
+            # even if the bytes are restored before outer final recheck.
+            png.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+            os.utime(png,ns=(before.st_atime_ns,before.st_mtime_ns))
+            try:return actual(*a,**kw)
+            finally:
+                png.write_bytes(raw)
+                os.utime(png,ns=(before.st_atime_ns,before.st_mtime_ns))
+        with patch.object(frame_job,'render',replace_during_encoding):
+            with self.assertRaisesRegex(ValueError,'PNG changed during export'):
+                export(self.project,self.job,output)
+        self.assertFalse(output.exists())
+        # Replace the path with another inode, or alias it via a symlink,
+        # then restore the original path before final recheck. Publication
+        # must still fail because the actual encoder did not validate it.
+        original_path=self.root/'original.png'
+        for symlink in (False,True):
+            def transient_replacement(*a,**kw):
+                png.rename(original_path)
+                if symlink:png.symlink_to(original_path)
+                else:
+                    png.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+                    os.utime(png,ns=(before.st_atime_ns,before.st_mtime_ns))
+                try:return actual(*a,**kw)
+                finally:
+                    png.unlink();original_path.rename(png)
+            with self.subTest(symlink=symlink),patch.object(frame_job,'render',transient_replacement):
+                with self.assertRaises((OSError,ValueError)):
+                    export(self.project,self.job,output)
+                self.assertFalse(output.exists())
+        self.assertEqual(export(self.project,self.job,output)['decoded_frames'],8)
+
     def test_final_encoded_recheck_prevents_same_size_restamped_mutation(self):
         self.begin(2)
         png=self.job/'frame_000000/pixels.png';before=png.stat();raw=png.read_bytes()

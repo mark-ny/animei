@@ -53,9 +53,10 @@ closure, holding every selected job's lock throughout the operation.
 It reconstructs each exact expected header from the validated supplied
 project rather than trusting source paths in cache headers. It checks
 all committed receipt and RGBA PNG records, refusing missing/extra
-members. During export the existing `PreparedRange` reader verifies
-the same exact bounded PNG bytes and decoded pixels again, one frame
-at a time. The final one-pass encoder is the existing project renderer,
+members. Export preflight confirms encoded bytes and strictly shaped receipts;
+the `PreparedRange` reader then decodes the exact same bytes and independently
+validates every claimed RGBA raster, once in order. See
+[single-decode checkpoint export](EXPORT_DECODE.md). The final one-pass encoder is the existing project renderer,
 including independent full video decode, rational PTS and audio timing
 checks. Before linking the new output, every source and job is rechecked.
 The result reports each range, immutable job checksum, canonical digest

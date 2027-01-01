@@ -54,6 +54,20 @@ Each editor opens with the current registered drawing as its editable raster:
   and transparent background are never filled. Fill is one undoable action;
   it can cross a connected similarly colored boundary at higher tolerances.
   Canvas displayed RGBA determines matching; it is not a vector flood fill.
+- Use **Select rectangle** (**M**) to drag an exact native-pixel editing
+  boundary in either direction. Brush, eraser and region fill affect only
+  the selected integer pixel rectangle (including a drag that starts outside
+  it). Fill stops at the boundary even when matching ink extends across it.
+  Silhouette lock still protects alpha inside the rectangle. The yellow
+  outline is a display-only guide on the registration canvas, never part of
+  the candidate. The live coordinates read `[left,right) × [top,bottom)`;
+  endpoints selected by the pointer are included. Choose another tool to
+  paint; clear with **Clear selection** or **Esc** outside form fields.
+  A canceled selection drag restores the previous rectangle. Selection is
+  transient, not a drawing action: Undo/Redo operates on artwork; seed and
+  reopen replace the whole drawing and explicitly clear selection. Saved PNGs
+  contain artwork only, not selection metadata. This hard rectangular lock
+  is intended for controlled local finishing, not a lasso or fuzzy mask.
 - Select an ink color or sample a color from the artwork itself. Use **B**, **E**,
   **F**, **I** for brush, eraser, region fill, picker; **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** or
   **Ctrl/Cmd+Y** for undo/redo. Buttons also provide undo/redo.
@@ -223,6 +237,57 @@ checks or explicit isolated application. Use a fresh review for every revised
 candidate. These are palette-finishing tools, not an automated anatomy, edge
 repair or lighting renderer.
 
+## Local finishing with a protected rectangular boundary
+
+A held facial cel often needs a local correction without accidentally
+painting across the neighboring eye, eyelid, or transparent antialiasing.
+Use the same original 415×185 `eyes-art` drawing and project interval
+`[37,39)` from the original native demonstration above. Mark these two
+native rectangles in turn:
+
+- Near iris: x `[138,180)`, y `[82,109)`.
+- Far iris: x `[301,331)`, y `[89,113)`.
+
+Use a low-tolerance connected color fill on the existing teal iris-edge ink
+and a few tiny silhouette-locked reflected-light strokes. Clear or replace
+the marquee when moving to a different region. Leave the registration pin
+neighborhoods and separate face layers unchanged. For an exact optional
+native test-backend exercise (not a human artist or browser claim), replace
+the prior `brush-recipe.json` with:
+
+```json
+[
+  {"kind":"select","points":[[138.2,82.2],[179.6,108.8]]},
+  {"kind":"fill","color":"#8aa99a","opacity":60,"tolerance":15,"point":[145.5,90.5]},
+  {"kind":"paint","color":"#e8b67b","size":3,"opacity":76,"lockAlpha":true,"points":[[149.5,90.5],[151.0,91.0],[153.0,91.0]]},
+  {"kind":"paint","color":"#fcdfab","size":2,"opacity":92,"lockAlpha":true,"points":[[150.0,90.5],[151.5,90.5]]},
+  {"kind":"paint","color":"#b0be9e","size":2,"opacity":67,"lockAlpha":true,"points":[[167.0,97.0],[165.5,98.5],[164.0,99.5]]},
+  {"kind":"select","points":[[330.6,112.7],[301.3,89.1]]},
+  {"kind":"fill","color":"#8aa99a","opacity":55,"tolerance":15,"point":[311.5,98.5]},
+  {"kind":"paint","color":"#e8b67b","size":3,"opacity":72,"lockAlpha":true,"points":[[314.0,98.5],[315.5,99.0]]},
+  {"kind":"paint","color":"#fcdfab","size":1,"opacity":92,"lockAlpha":true,"points":[[314.5,98.5]]},
+  {"kind":"paint","color":"#b0be9e","size":1,"opacity":70,"lockAlpha":true,"points":[[323.0,105.0],[322.5,106.0]]}
+]
+```
+
+Run the same `native_handler` and guarded review/application commands as in
+the original demonstration. `select` is a test recipe action that dispatches
+the actual marquee pointer handlers. It uses display coordinates translated
+to integer native pixel bounds, matching the editable tool. This example
+changes the two reflected-light catchlights and restrained iris-edge color;
+it does not repaint the character's face or alter the expression timing.
+
+Measured native Canvas raster: 147 changed straight-RGBA pixels, including
+11 partly transparent edges; all 74,921 pixels outside the two selected
+rectangles and all 72,284 fully transparent pixels remain byte-exact in
+straight RGBA. All 76,775 alpha bytes remain exact. The test fixture also
+checks an opaque brush, translucent brush/eraser, opaque eraser and connected
+fill deliberately crossing a selection boundary, the single-pixel corner
+case, cancellation, undo/redo, seed/reset, and draft reopen. A simulated
+200% zoom with offset client bounds maps to the same native selection after
+returning to fit. Neither this raster test nor the actual native project
+review substitutes for interactive verification in a browser or stylus.
+
 ## Bounds, safety, and remaining limitations
 
 The current source guard allows one to four registered standalone held-cel
@@ -234,7 +299,11 @@ rejects animation and bounds decompression to the exact scanline allocation.
 Undo history is capped at 24 snapshots and a conservative 48 MiB nominal
 history allowance (at least one local state). Region fill uses a bounded
 5-byte-per-native-pixel visit queue and visited mask, plus two RGBA snapshots;
-there is no unbounded recursion or scan outside the registered image. This is not a guarantee on total
+there is no unbounded recursion or scan outside the registered image. Selected
+brush/eraser operations use the existing bounded coverage mask (including at
+full opacity) and clip actual writes to integer rectangle bounds; selected
+fill constrains its traversal. No extra full-size selection mask is kept.
+Selection movement redraws only the registration overlay. This is not a guarantee on total
 browser RAM, decode allocations or a different workstation; use the existing
 ORA editor route if the page or a normal browser's resources are insufficient.
 
@@ -247,8 +316,9 @@ private. Nothing is uploaded or applied automatically.
 
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
-Krita replacement. It has no stroke smoothing, selection tools, editable
-vector paths or full-project live composition. Tests include actual generated
+Krita replacement. It includes a hard rectangular editing boundary; it has
+no lasso, feathering, selection transforms, stroke smoothing, editable vector
+paths or full-project live composition. Tests include actual generated
 event handlers with the real Node Canvas raster backend, exact untouched
 straight-RGBA checks, draft reopen, erasure, undo/redo, invalid file and
 registration rejection, actual candidate PNGs, and guarded native

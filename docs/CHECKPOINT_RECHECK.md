@@ -11,25 +11,29 @@ to be prepared again under the new engine; do not transplant headers.
 
 ## What is checked
 
-1. With the existing exclusive job locks held, an initial full scan validates
+1. For prepare and verify, with the existing exclusive job locks held, an initial full scan validates
    the shaped, bounded header, contiguous record directories, all receipt
    contents and every PNG: exact format and native dimensions, one RGBA image,
    decoded pixel SHA-256 and alpha extrema, encoded-byte SHA-256 and byte size.
    A new prepared frame is still evaluated, encoded and independently decoded
    before its atomic PNG/receipt directory commit.
-2. An export still validates the PNG receipt and exact encoded bytes **and
-   decodes/evaluates their RGBA** again as each actual cached frame is passed
-   into the encoder. Full decoded MP4, frame timing and whole-project PCM
-   verification are unchanged. `--recompute` still independently recomposes
-   every cached image from the bound source and checks the RGBA hash.
+2. In v0.52, export preflight validates the exact encoded bytes and captures
+   strictly shaped receipt claims; it does not yet decode those PNGs. Every
+   actual encoder input independently decodes those same bytes and verifies
+   native RGBA hash and alpha. The export requires complete sequential decode
+   coverage before the final check, so no unvalidated receipt can be used as
+   a final guard target. See [single-decode checkpoint export](EXPORT_DECODE.md).
+   Full decoded MP4, frame timing and whole-project PCM verification are
+   unchanged. `--recompute` still independently recomposes every cached
+   image from the bound source and checks the RGBA hash.
 3. Before success is reported or the MP4 is published, a complete final scan
    checks the layout/count, header, parsed receipt values, reconstructed source
    mapping, byte caps, and every encoded PNG's exact length and SHA-256 against
    the **in-memory validated receipts from this one locked operation**.
    It streams bounded byte chunks from contained, no-follow paths and checks
    descriptor identity/size/mtime across the read. It never trusts unchanged
-   size/mtime as a substitute for the hash, never reads an unvalidated reference
-   receipt freshly from disk, and never uses a cross-operation memoization.
+   size/mtime as a substitute for the hash, requires actual decode-confirmed
+   receipts before this final guard, and never uses cross-operation memoization.
    Identical encoded bytes from a successfully decoded PNG under the same
    guarded decoder/toolchain imply the same decoded pixels; the final scan
    need not allocate another native RGBA image or rehash another raw array.

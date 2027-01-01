@@ -120,6 +120,7 @@ class PreparedProject:
         self.frames, self.fps, self.duration = project.frames, project.fps, project.duration
         self.ranges = tuple(ranges)
         self.ends = tuple(r.end for r in ranges)
+        self._decoded_frames = 0
 
     @property
     def audio(self):
@@ -131,15 +132,27 @@ class PreparedProject:
 
     def frame(self, index, *, patch_cache=None):
         integer(index, "prepared project frame", 0, self.frames-1)
+        if index != self._decoded_frames:
+            fail('export must decode bound cached frames exactly once in order')
         view = self.ranges[bisect_right(self.ends, index)]
-        return view.frame(index-view.start)
+        image = view.frame(index-view.start)
+        self._decoded_frames += 1
+        return image
+
+    def require_full_decode(self):
+        if self._decoded_frames != self.frames:
+            fail('export did not decode every bound cached frame')
+        for view in self.ranges:
+            view.require_full_decode()
 
 
-def _collect(expected, *, validated=None):
+def _collect(expected, *, validated=None, export_preflight=False):
     results = []
     total = 0
     for i,(root, header, view) in enumerate(expected):
-        records, size = job._scan(root, header, view,validated=None if validated is None else validated[i][0])
+        records, size = job._scan(root, header, view,
+                                  validated=None if validated is None else validated[i][0],
+                                  export_preflight=export_preflight)
         if len(records) != view.frames:
             fail("frame job is incomplete; resume preparation first")
         total += size
@@ -150,7 +163,7 @@ def _collect(expected, *, validated=None):
 
 
 @contextmanager
-def _validated(source, roots, scratch_parent):
+def _validated(source, roots, scratch_parent, *, export_preflight=False):
     """Collect and hold all job locks through verification or final export."""
     with ExitStack() as stack:
         identities = {root: stack.enter_context(job._lock(root)) for root in roots}
@@ -159,7 +172,7 @@ def _validated(source, roots, scratch_parent):
         src, _, files, project, _, _ = _project_snapshot(source, temp/"source")
         _bound(project)
         expected, declared = _expected_headers(src, files, project, roots)
-        collected, total = _collect(expected)
+        collected, total = _collect(expected,export_preflight=export_preflight)
         ranges = [job.PreparedRange(view, root, header, records)
                   for (root, header, view), (records, _) in zip(expected, collected, strict=True)]
         report = {"format": "animei-frame-delivery-1",
@@ -173,7 +186,10 @@ def _validated(source, roots, scratch_parent):
                            for (_, header, _), (records, size)
                            in zip(expected, collected, strict=True)]}
 
+        prepared = PreparedProject(project, ranges)
         def recheck():
+            if export_preflight:
+                prepared.require_full_decode()
             job._guard_source(src, files, expected[0][1])
             for root, token in identities.items():
                 job._guard_job(root, token)
@@ -186,7 +202,7 @@ def _validated(source, roots, scratch_parent):
             for root, token in identities.items():
                 job._guard_job(root, token)
 
-        yield temp, project, PreparedProject(project, ranges), expected, report, recheck
+        yield temp, project, prepared, expected, report, recheck
 
 
 def verify(source, jobs, *, recompute=False):
@@ -219,11 +235,12 @@ def _export_roots(source, roots, output, *, before_encode=None, before_publish=N
             or any(target.is_relative_to(root) for root in roots)):
         fail("choose a fresh MP4 outside all frame job directories")
     parent_identity = job._identity(parent)
-    with _validated(source, roots, parent) as (temp, project, prepared, expected, report, recheck):
+    with _validated(source, roots, parent,export_preflight=True) as (temp, project, prepared, expected, report, recheck):
         if before_encode is not None:
             before_encode(project, expected, report)
         movie = temp/"out.mp4"
         result = render(prepared, movie, cache_mib=0)
+        prepared.require_full_decode()
         if not 0 < movie.stat().st_size <= job.MAX_EXPORT_BYTES:
             fail("verified MP4 exceeds final export byte cap")
         # Full independent stream decode and timing validation in render().

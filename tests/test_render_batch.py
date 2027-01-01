@@ -267,8 +267,9 @@ b.prepare(sys.argv[1],sys.argv[2],max_new=11)
              patch.object(frame_job,"_same_encoded_png",wraps=frame_job._same_encoded_png) as check, \
              patch.object(frame_job.PreparedRange,"frame",autospec=True,side_effect=frame_job.PreparedRange.frame) as encode:
             self.assertEqual(batch.export(self.project,self.directory,out)["decoded_frames"],11)
-            self.assertEqual(decode.call_count,11);self.assertEqual(check.call_count,11)
-            # Encoding still decodes and validates each actual frame.
+            self.assertEqual(decode.call_count,0);self.assertEqual(check.call_count,22)
+            # Encoded preflight and final full hash recheck bracket exactly
+            # one actual decode of each frame during encoding.
             self.assertEqual(encode.call_count,11)
 
     def test_actual_budget_exhaustion_preserves_committed_prefix(self):

@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.51.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.52.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.52: windcatch acting, precision selection, and single-decode delivery
+
+- The original four-second Windcatch sequence links independent airborne motion to registered hand contact, a weighted recoil and a grounded recovery in one native shot. See `docs/COURIER_WINDCATCH.md`. This remains stylized limited animation, not an automatic studio-quality generator.
+- The offline registered cel painter gains a native-pixel rectangular marquee to constrain brush, eraser and connected fill; isolated guides, exact guarded candidate review and explicit application remain intact. See `docs/ARTIST_PAINTER.md`. Actual browser/stylus acceptance remains unverified.
+- Cached export binds bounded, exact encoded frame bytes and strict receipt metadata, then decodes and verifies each frame exactly once at encoder input before complete guarded publication. Ordinary verification and independent recomposition still decode actual pixels. See `docs/EXPORT_DECODE.md`. No universal speed or memory guarantee.
 
 ## Version 0.51: silhouette-safe recoloring and faster verified checkpoint checks
 

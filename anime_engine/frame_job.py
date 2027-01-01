@@ -44,6 +44,7 @@ MAX_JOB_BYTES=1024*1024*1024
 MAX_RECEIPT_BYTES=32*1024
 MAX_EXPORT_BYTES=128*1024*1024
 NAME=re.compile(r'frame_(\d{6})\Z')
+HASH=re.compile(r'[0-9a-f]{64}\Z')
 
 
 def _frame_dir(index):return f'frame_{index:06d}'
@@ -151,13 +152,31 @@ def _receipt(header,view,index,decoded):
     return value
 
 
-def _same_encoded_png(root,name,validated,remaining):
-    """Re-read all bounded encoded bytes, after this operation decoded them.
+def _png_receipt(row):
+    # Export preflight has not decoded the raster yet. Treat every asserted
+    # value as untrusted, strictly bound the future payload and require an
+    # actual decode of the same bytes before anything can be published.
+    png=row.get('png') if isinstance(row,dict) else None
+    if (not isinstance(png,dict) or set(png)!={'bytes','png_sha256','rgba_sha256','alpha_extrema'} or
+        type(png['bytes']) is not int or not 0<png['bytes']<=MAX_FRAME_BYTES or
+        any(not isinstance(png[k],str) or HASH.fullmatch(png[k]) is None
+            for k in ('png_sha256','rgba_sha256'))):
+        fail('invalid cached PNG receipt')
+    alpha=png['alpha_extrema']
+    if (not isinstance(alpha,list) or len(alpha)!=2 or
+        any(type(v) is not int or not 0<=v<=255 for v in alpha) or alpha[0]>alpha[1]):
+        fail('invalid cached PNG receipt alpha extrema')
+    return png
 
-    The comparison target is an in-memory receipt from an actual successful
-    decode, never a receipt read freshly from the cache without validation.
-    Same-length and same-timestamp modifications still change the digest.
-    Do not replace this with stat-based memoization or a checksum from disk.
+
+def _same_encoded_png(root,name,validated,remaining):
+    """Read all bounded encoded bytes and compare against a captured receipt.
+
+    The receipt is either already validated by an actual decode in this
+    operation, or strictly shaped and snapshotted for export preflight only.
+    The latter MUST be independently decoded from the exact bound bytes when
+    passed to the encoder before the export may be published. Same-length
+    and same-timestamp modifications still change the digest.
     """
     with _open_contained(root,name) as stream:
         before=_fdstamp(stream)
@@ -169,13 +188,17 @@ def _same_encoded_png(root,name,validated,remaining):
     return validated
 
 
-def _scan(root,header,view,*,validated=None):
-    """Fully decode on the first scan; recheck exact encoded bytes on the last.
+def _scan(root,header,view,*,validated=None,export_preflight=False):
+    """Validate cache layout, source binding, receipt and bounded PNG bytes.
 
-    `validated` is internal only: prior successful decode/commit receipts
-    from this same operation while all job locks are held. All layout,
-    bounded byte count, receipt reconstruction and source checks remain.
+    Ordinary prepare/verify fully decode on the first scan. Export preflight
+    validates the exact encoded bytes and snapshots strict receipt claims;
+    the export-only PreparedRange must then decode every bound raster in
+    order before the final guard. `validated` is internal only: receipts
+    from successful decode/commit in this operation, under the same locks.
     """
+    if validated is not None and export_preflight:
+        fail('export preflight cannot be used for final cache verification')
     stored,info=_read(root,HEADER,MAX_RECORD_BYTES)
     _check_header(stored)
     if stored!=header:fail('stale frame job source, range or engine context; create a new job')
@@ -201,7 +224,9 @@ def _scan(root,header,view,*,validated=None):
         row,meta=_read(root,name+'/'+RECORD,MAX_RECEIPT_BYTES)
         total+=meta['bytes']
         remaining=min(MAX_FRAME_BYTES,header['job_max_bytes']-total)
-        if validated is None:
+        if export_preflight:
+            decoded=_same_encoded_png(root,name+'/'+PNG,_png_receipt(row),remaining)
+        elif validated is None:
             decoded=_decoded_png(root,name+'/'+PNG,view.size,remaining)
         else:
             if row!=validated[index]:
@@ -321,15 +346,26 @@ class PreparedRange(PreviewRange):
     def __init__(self,view,root,header,records):
         super().__init__(view.source_project,view.start,view.end,view.divisor)
         self.root=root;self.header=header;self.records=records
+        self._decoded_frames=0
+    def require_full_decode(self):
+        if self._decoded_frames!=self.frames:
+            fail('export did not decode every bound cached frame')
     def frame(self,index,*,patch_cache=None):
         integer(index,'prepared frame',0,self.frames-1)
+        if index!=self._decoded_frames:
+            fail('export must decode bound cached frames exactly once in order')
         row=self.records[index];name=_frame_dir(index);meta=row['png']
         current,_=_read(self.root,name+'/'+RECORD,MAX_RECEIPT_BYTES)
         if current!=row:fail('cached frame receipt changed during export')
         # Decode the same bounded bytes whose encoded checksum is checked,
         # then independently verify their exact RGBA before returning.
         with _open_contained(self.root,name+'/'+PNG) as stream:
+            before=_fdstamp(stream)
+            if before[2]!=meta['bytes']:
+                fail('cached PNG changed during export')
             payload=stream.read(meta['bytes']+1)
+            if _fdstamp(stream)!=before:
+                fail('cached PNG changed during export')
         if len(payload)!=meta['bytes'] or hashlib.sha256(payload).hexdigest()!=meta['png_sha256']:
             fail('cached PNG changed during export')
         with Image.open(io.BytesIO(payload)) as image:
@@ -338,7 +374,9 @@ class PreparedRange(PreviewRange):
             image.load()
             if _rgba_hash(image)!=meta['rgba_sha256'] or list(image.getextrema()[3])!=meta['alpha_extrema']:
                 fail('cached PNG pixels changed during export')
-            return image.copy()
+            result=image.copy()
+        self._decoded_frames+=1
+        return result
 
 
 def export(source,job,output):
@@ -349,10 +387,11 @@ def export(source,job,output):
     parent_identity=_identity(parent)
     with _lock(root) as identity,tempfile.TemporaryDirectory(dir=parent,prefix='.frame-job-export-') as td:
         work=Path(td);src,files,header,view=_open_current(source,root,work)
-        records,total=_scan(root,header,view)
+        records,total=_scan(root,header,view,export_preflight=True)
         if len(records)!=view.frames:fail('frame job is incomplete; resume preparation first')
         prepared=PreparedRange(view,root,header,records)
         movie=work/'out.mp4';result=render(prepared,movie,cache_mib=0)
+        prepared.require_full_decode()
         if not 0<movie.stat().st_size<=MAX_EXPORT_BYTES:fail('verified MP4 exceeds final export byte cap')
         _guard_source(src,files,header);_guard_job(root,identity)
         if _scan(root,header,view,validated=records)!=(records,total):fail('frame job changed during export')

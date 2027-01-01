@@ -29,7 +29,7 @@ const [path,out,mode,recipePath,expected]=process.argv.slice(1),html=fs.readFile
 const dataText=html.match(/<script type="application\/json" id="painter-data">([\s\S]*?)<\/script>/)[1],d=JSON.parse(dataText);
 const script=html.match(/<\/script><script>([\s\S]*?)<\/script>/)[1];
 assert.equal(crypto.createHash("sha256").update(script).digest("hex"),expected);
-const ids=new Map(),urls=new Map();let download=null;
+const ids=new Map(),urls=new Map();let download=null,displayScale=.5,displayLeft=10,displayTop=20;
 class Element{
  constructor(tag){this.tagName=tag.toUpperCase();this.value="";this.textContent="";this.dataset={};this.events={};this.attrs={};this.checked=false;this.disabled=false;this.children=[];if(tag==="canvas"){this.canvas=createCanvas(1,1);this.capture=null;}}
  append(...items){this.children.push(...items);}
@@ -40,7 +40,7 @@ class Element{
  set width(x){this.canvas.width=x;}get width(){return this.canvas.width;}
  set height(x){this.canvas.height=x;}get height(){return this.canvas.height;}
  getContext(...a){return this.canvas.getContext(...a);}
- getBoundingClientRect(){return {left:10,top:20,width:this.width*.5,height:this.height*.5};}
+ getBoundingClientRect(){return {left:displayLeft,top:displayTop,width:this.width*displayScale,height:this.height*displayScale};}
  setPointerCapture(i){this.capture=i;}hasPointerCapture(i){return this.capture===i;}
  releasePointerCapture(i){this.capture=null;}
  toBlob(...a){return this.canvas.toBlob(...a);}
@@ -58,7 +58,7 @@ class LocalImage extends Image {set src(v){if(v.startsWith("blob:")){const b=url
 const get=id=>document.getElementById(id),art=get("art"),[w,h]=d.entry.size;
 const pixels=()=>Buffer.from(art.getContext("2d").getImageData(0,0,w,h).data);
 const rgba=(x,y)=>Array.from(art.getContext("2d").getImageData(x,y,1,1).data);
-const pointer=(action,x,y,other={})=>art.emit(action,{clientX:10+x*.5,clientY:20+y*.5,pointerId:1,pointerType:"mouse",isPrimary:true,button:0,pressure:.5,...other});
+const pointer=(action,x,y,other={})=>art.emit(action,{clientX:displayLeft+x*displayScale,clientY:displayTop+y*displayScale,pointerId:1,pointerType:"mouse",isPrimary:true,button:0,pressure:.5,...other});
 function stroke(points){pointer("pointerdown",...points[0]);for(const p of points.slice(1))pointer("pointermove",...p);pointer("pointerup",...points.at(-1));}
 function paint(color,width,points){get("brush").click();get("color").value=color;get("size").value=String(width);stroke(points);}
  async function waitDownload(){for(let i=0;i<100&&!download;i++)await new Promise(r=>global.setTimeout(r,10));assert(download,get("status").textContent);}
@@ -156,12 +156,77 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    // Reopen actual draft and export again while preserving every alpha byte.
    await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");checkAlpha(initial,pixels());assert(fill.equals(pixels()));
+ }else if(mode==="selection"){
+   // Select a native half-open rectangle by reverse drag. Marker is on
+   // independent guide raster; it must not dirty the registered artwork.
+   const rect=(a,b)=>{get("marquee").click();stroke([a,b]);};
+   const protectedOutside=(before,after,l,t,r,b)=>{
+     for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x<l||x>=r||y<t||y>=b){
+       const i=(y*w+x)*4;assert(before.subarray(i,i+4).equals(after.subarray(i,i+4)),"selection leaked at "+x+","+y);
+     }
+   };
+   // Use a simulated 200% zoom with a scrolled, partially negative client
+   // position. The event handler must use the live display bounding box.
+   get("zoom").value="z200";get("zoom").emit("change");assert.equal(get("stage").className,"stage z200");
+   displayScale=2;displayLeft=-13;displayTop=-47;
+   rect([16.8,14.7],[7.2,8.1]);
+   assert.equal(get("selection-status").textContent,"Protected outside [7, 17) × [8, 15)");
+   assert(initial.equals(pixels()));assert(get("download").disabled);assert(get("undo").disabled);
+   // Return to fit before painting: native selection coordinates must not
+   // be recomputed in changed display space.
+   get("zoom").value="";get("zoom").emit("change");assert.equal(get("stage").className,"stage");
+   displayScale=.5;displayLeft=10;displayTop=20;
+   get("pin-guides").checked=false;get("pin-guides").emit("change");
+   assert(pinctx.getImageData(0,0,w,h).data.some(v=>v>0),"missing selection guide");
+   get("marquee").click();pointer("pointerdown",1,1);pointer("pointermove",3,3);pointer("pointercancel",3,3);
+   assert.equal(get("selection-status").textContent,"Protected outside [7, 17) × [8, 15)");
+   assert(initial.equals(pixels()));
+   paint("#334455",1,[[.5,22.5],[2.5,22.5]]);assert(initial.equals(pixels()));assert(get("undo").disabled);
+   assert.match(get("status").textContent,/did not intersect/);
+   // Fill cannot traverse beyond the hard selected bounds even if the exact
+   // source color continues beyond it. Outside seeds cannot change the cel.
+   get("fill").click();get("color").value="#88ccee";get("tolerance").value="0";
+   pointer("pointerdown",4.5,12.5);assert(initial.equals(pixels()));assert.match(get("status").textContent,/inside the selection/);
+   pointer("pointerdown",12.5,12.5);const filled=pixels();
+   protectedOutside(initial,filled,7,8,17,15);assert.deepEqual(rgba(12,12),[136,204,238,255]);
+   assert(!initial.equals(filled));
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(filled.equals(pixels()));
+   // Both fully opaque and translucent brush/eraser go through the same
+   // bounded selection compositing. A wide stroke crosses both boundaries.
+   paint("#cfa042",8,[[1.5,11.5],[23.5,11.5]]);
+   const painted=pixels();protectedOutside(initial,painted,7,8,17,15);assert.deepEqual(rgba(7,11),[207,160,66,255]);assert.deepEqual(rgba(16,11),[207,160,66,255]);
+   get("opacity").value="50";get("eraser").click();get("size").value="4";stroke([[1.5,10.5],[23.5,10.5]]);
+   const erased=pixels();protectedOutside(initial,erased,7,8,17,15);assert(rgba(12,10)[3]>=127&&rgba(12,10)[3]<=128);
+   get("undo").click();assert(painted.equals(pixels()));
+   get("opacity").value="100";get("eraser").click();stroke([[1.5,10.5],[23.5,10.5]]);
+   const fullyErased=pixels();protectedOutside(initial,fullyErased,7,8,17,15);
+   assert.equal(rgba(7,10)[3],0);assert.equal(rgba(16,10)[3],0);
+   get("undo").click();assert(painted.equals(pixels()));
+   get("opacity").value="50";get("lock-alpha").checked=true;paint("#9ba0b1",6,[[1.5,11.5],[23.5,11.5]]);
+   const locked=pixels();protectedOutside(initial,locked,7,8,17,15);for(let i=3;i<locked.length;i+=4)assert.equal(locked[i],painted[i]);
+   get("undo").click();assert(painted.equals(pixels()));
+   get("brush").click();pointer("pointerdown",1.5,11.5);pointer("pointermove",23.5,11.5);pointer("pointercancel",23.5,11.5);
+   assert(painted.equals(pixels()));
+   // Selection reaching native corners remains bounded, and clearing it
+   // doesn't trigger paint undo. Seed and reopen reset selection explicitly.
+   rect([0,0],[24,24]);assert.equal(get("selection-status").textContent,"Protected outside [0, 24) × [0, 24)");
+   get("clear-selection").click();assert.match(get("selection-status").textContent,/Selection off/);assert(painted.equals(pixels()));
+   assert(pinctx.getImageData(0,0,w,h).data.every(v=>v===0));
+   rect([8.2,8.2],[8.8,8.8]);assert.equal(get("selection-status").textContent,"Protected outside [8, 9) × [8, 9)");
+   get("lock-alpha").checked=false;get("opacity").value="100";paint("#ffffff",12,[[1.5,8.5],[23.5,8.5]]);
+   const dot=pixels();protectedOutside(painted,dot,8,8,9,9);assert.deepEqual(rgba(8,8),[255,255,255,255]);
+   get("undo").click();assert(painted.equals(pixels()));
+   rect([8,8],[9,9]);get("seed-following").click();assert.match(get("selection-status").textContent,/Selection off/);get("undo").click();assert(painted.equals(pixels()));
+   rect([8,8],[9,9]);await get("draft").click();await waitDownload();const draft=download.blob;download=null;
+   get("reopen").files=[draft];await get("reopen").emit("change");assert.match(get("selection-status").textContent,/Selection off/);assert(painted.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
    for(const row of recipe){get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;if(row.kind==="paint")paint(row.color,row.size,row.points);
      else if(row.kind==="fill"){get("fill").click();get("color").value=row.color;get("tolerance").value=String(row.tolerance??0);pointer("pointerdown",...row.point);}
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
+     else if(row.kind==="select"){get("marquee").click();stroke(row.points);}
+     else if(row.kind==="clear")get("clear-selection").click();
      else throw Error("unknown trusted test recipe");}
  }else throw Error("bad test mode");
  const expectedPixels=pixels();
@@ -298,6 +363,31 @@ class ArtistPainterTests(unittest.TestCase):
             self.assertNotEqual(candidate.getpixel((8,6)),current.getpixel((8,6)))
         plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
         self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_native_marquee_clips_all_paint_tools_and_preserves_project(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"selection")
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertEqual(candidate.size,current.size)
+            self.assertNotEqual(candidate.tobytes(),current.tobytes())
+            for y in range(24):
+                for x in range(24):
+                    if not (7<=x<17 and 8<=y<15):
+                        self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
+            self.assertEqual(candidate.getpixel((11,6)),current.getpixel((11,6)))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        self.assertFalse((self.root/"revision").exists())
         project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
         self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
         self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})

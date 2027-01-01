@@ -25,18 +25,19 @@ request. Paint and save each numbered candidate in a separate `drawings/`
 folder. The exact numbered filename appears in the editor. Leave the
 prepared pass unchanged; artist drafts can be saved/reopened separately.
 See [native painter instructions](ARTIST_PAINTER.md) for exact coordinates,
-brushes, silhouette-locked recoloring, connected region fill, color sampling, onion guides, undo and draft handling.
+brushes, rectangular editing selection, silhouette-locked recoloring,
+connected region fill, color sampling, onion guides, undo and draft handling.
 
 The brush and eraser now use **per-stroke opacity**. At 50% opacity, retracing
 or adding pointer samples inside one continuous stroke does not repeatedly
 blend the opaque interior. Separate strokes still intentionally accumulate.
 A temporary opaque coverage mask composites against the image from before
 the stroke; only affected rectangles are restored/redrawn, and partial
-erasure uses explicit straight-alpha multiplication. Native full-opacity
+erasure uses explicit straight-alpha multiplication. Native full-opacity unselected and unlocked
 strokes retain the previous raster path. Anti-aliased edges and newly drawn
 pixels may still vary by sample geometry and Canvas implementation. The
-mask is allocated only for translucent strokes and released at stroke end or
-cancel. The maximum local dimensions/history remain bounded; this is not a
+mask is allocated only for translucent, silhouette-locked or
+selection-constrained strokes and released at stroke end or cancel. The maximum local dimensions/history remain bounded; this is not a
 guarantee of browser memory or frame-rate on arbitrary devices.
 
 ## 2. Review the real composed frames

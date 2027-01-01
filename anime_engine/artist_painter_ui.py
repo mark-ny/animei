@@ -21,11 +21,13 @@ SCRIPT = r"""
  const tmp=document.createElement("canvas");tmp.width=w;tmp.height=h;const tc=tmp.getContext("2d");
  const refs=new Map(),roles=d.entry.roles,undo=[],redo=[];
  const limit=Math.max(1,Math.min(24,Math.floor(48*1024*1024/(12*w*h))));
- let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null;
+ let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null,selection=null;
  function note(message,error=false){el("status").textContent=message;el("status").dataset.error=String(error);}
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance"])el(id).disabled=!ready||busy||!!stroke;
+   el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
+   el("selection-status").textContent=selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    el("download").disabled=!ready||busy||!!stroke||!changed;
    el("draft").disabled=!ready||busy||!!stroke||!changed;el("reopen").disabled=!ready||busy||!!stroke;
    el("history").textContent="Undo "+undo.length+" / "+limit+" · Redo "+redo.length;
@@ -39,7 +41,7 @@ SCRIPT = r"""
  function seed(role){
    if(!ready||busy||stroke)return;remember(state());ctx.clearRect(0,0,w,h);origin=null;
    if(role!=="blank"){ctx.drawImage(refs.get(roles[role]),0,0);origin={ref:roles[role]};}
-   toggle();note(role==="blank"?"Cleared artwork; onion guides remain independent.":"Copied the exact "+role+" cel into the editable artwork. Edit it before export.");
+   selection=null;guides();toggle();note(role==="blank"?"Cleared artwork; onion guides remain independent.":"Copied the exact "+role+" cel into the editable artwork. Edit it before export.");
  }
  function load(url,localFile=false){return new Promise((resolve,reject)=>{
    if(typeof url!=="string"||!(localFile?url.startsWith("blob:"):url.startsWith("data:image/png;base64,")))return reject(Error("Invalid local PNG reference"));
@@ -55,6 +57,9 @@ SCRIPT = r"""
    oc.clearRect(0,0,w,h);
    if(el("previous").checked)tint("previous","#009ddd");
    if(el("following").checked)tint("following","#ef367b");
+   selectionGuides();
+ }
+ function selectionGuides(){
    pc.clearRect(0,0,w,h);
    if(el("pin-guides").checked){
      const radius=Math.max(4,Math.min(12,Math.floor(Math.min(w,h)/70)));
@@ -62,6 +67,23 @@ SCRIPT = r"""
        pc.beginPath();pc.arc(x+.5,y+.5,radius,0,Math.PI*2);pc.stroke();pc.strokeStyle="#ffdd5d";pc.lineWidth=1.5;
        pc.beginPath();pc.moveTo(x-radius-2,y+.5);pc.lineTo(x+radius+2,y+.5);pc.moveTo(x+.5,y-radius-2);pc.lineTo(x+.5,y+radius+2);pc.stroke();}
    }
+   if(selection){
+     const [x,y,r,b]=selection;
+     // This hard pixel boundary is a display-only guide. No fractional
+     // selection edge or decorative outline can enter a candidate PNG.
+     pc.strokeStyle="#141b25";pc.lineWidth=3;pc.strokeRect(x,y,r-x,b-y);
+     pc.strokeStyle="#ffdd5d";pc.lineWidth=1;pc.strokeRect(x,y,r-x,b-y);
+   }
+ }
+ function contains(x,y){return !selection||(x>=selection[0]&&y>=selection[1]&&x<selection[2]&&y<selection[3]);}
+ function selectRect(a,b){
+   selection=[Math.floor(Math.min(a.x,b.x)),Math.floor(Math.min(a.y,b.y)),
+     Math.min(w,Math.floor(Math.max(a.x,b.x))+1),Math.min(h,Math.floor(Math.max(a.y,b.y))+1)];
+   selectionGuides();
+ }
+ function clearSelection(){
+   if(!ready||busy||stroke)return;
+   selection=null;selectionGuides();toggle();note("Selection cleared; all native pixels are editable.");
  }
  function position(e){
    const r=art.getBoundingClientRect();if(!(r.width>0&&r.height>0))return null;
@@ -96,8 +118,14 @@ SCRIPT = r"""
  }
  function compositeStroke(){
    if(!stroke.mask||!stroke.dirty)return;
-   const [x,y,right,bottom]=stroke.dirty,width=right-x,height=bottom-y;stroke.dirty=null;
+   let [x,y,right,bottom]=stroke.dirty;stroke.dirty=null;
+   // Constrain actual image restoration, reads and writes to an integer
+   // rectangle. Stroke coverage can extend outside it, but those pixels
+   // are never composited. The rect is fixed at pointerdown.
+   if(stroke.settings.selection){const [l,t,r,b]=stroke.settings.selection;x=Math.max(x,l);y=Math.max(y,t);right=Math.min(right,r);bottom=Math.min(bottom,b);}
+   const width=right-x,height=bottom-y;
    if(width<=0||height<=0)return;
+   stroke.didComposite=true;
    ctx.putImageData(stroke.old.image,0,0,x,y,width,height);
    if(stroke.settings.lockAlpha){
      // Recolor existing visible ink only. The opaque coverage mask controls
@@ -126,14 +154,16 @@ SCRIPT = r"""
    }
  }
  function hexRGB(color){return [1,3,5].map(i=>parseInt(color.slice(i,i+2),16));}
- function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick"])el(k).setAttribute("aria-pressed",String(k===mode));}
+ function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee"])el(k).setAttribute("aria-pressed",String(k===mode));}
  // Four-connected region fill follows source color, not already-modified
  // values. A bounded queue visits each native pixel at most once: no stack
  // recursion and no allocations proportional to an untrusted input size.
  // Only visible pixels can match; disconnected shapes and transparent voids
  // are never filled. Opacity blends color while preserving every alpha byte.
  function fillRegion(p,color,opacity){
-   const old=state(),a=old.image.data,px=Math.floor(p.x),py=Math.floor(p.y),start=py*w+px,pos=start*4;
+   const px=Math.floor(p.x),py=Math.floor(p.y),start=py*w+px,pos=start*4;
+   if(!contains(px,py)){note("Choose a visible pixel inside the selection to fill.",true);return;}
+   const old=state(),a=old.image.data;
    if(!a[pos+3]){note("Region fill cannot paint transparent background. Use the unlocked brush for new ink.",true);return;}
    const tol=Math.max(0,Math.min(64,Math.round(Number(el("tolerance").value)||0)));
    const seed=[a[pos],a[pos+1],a[pos+2],a[pos+3]],rgb=hexRGB(color);
@@ -141,7 +171,9 @@ SCRIPT = r"""
    const image=ctx.getImageData(0,0,w,h),out=image.data;
    let head=0,tail=0,modified=0;
    function push(i){
-     if(seen[i])return;seen[i]=1;const q=i*4;
+     if(seen[i])return;seen[i]=1;
+     if(!contains(i%w,Math.floor(i/w)))return;
+     const q=i*4;
      if(!a[q+3])return;
      for(let k=0;k<4;k++)if(Math.abs(a[q+k]-seed[k])>tol)return;
      queue[tail++]=i;
@@ -155,11 +187,17 @@ SCRIPT = r"""
      if(x>0)push(i-1);if(x+1<w)push(i+1);if(i>=w)push(i-w);if(i+w<w*h)push(i+w);
    }
    if(!modified){note("Region already has this color at the chosen opacity.");return;}
-   ctx.putImageData(image,0,0);remember(old);toggle();note("Recolored "+modified+" connected ink pixels; original silhouette alpha preserved.");
+   if(selection){const [l,t,r,b]=selection;ctx.putImageData(image,0,0,l,t,r-l,b-t);}
+   else ctx.putImageData(image,0,0);
+   remember(old);toggle();note("Recolored "+modified+" connected ink pixels; original silhouette alpha preserved.");
  }
  function begin(e){
    if(!ready||busy||stroke||e.button!==0||e.isPrimary===false)return;
    const p=position(e);if(!p)return;e.preventDefault();
+   if(mode==="marquee"){
+     stroke={id:e.pointerId,marquee:true,start:p,oldSelection:selection};
+     art.setPointerCapture(e.pointerId);selectRect(p,p);toggle();return;
+   }
    if(mode==="pick"){
      const rgba=ctx.getImageData(Math.floor(p.x),Math.floor(p.y),1,1).data;
      if(rgba[3]===0){note("Color picker samples editable artwork only, not onion guides.",true);return;}
@@ -170,22 +208,32 @@ SCRIPT = r"""
    if(mode==="fill"){fillRegion(p,color,opacity);return;}
    const lockAlpha=el("lock-alpha").checked;
    if(lockAlpha&&mode==="eraser"){note("Silhouette lock protects alpha. Turn it off to erase artwork.",true);return;}
-   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha}};
-   if(opacity<1||lockAlpha){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
+   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection}};
+   if(opacity<1||lockAlpha||selection){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
    art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();toggle();
  }
  function move(e){
    if(!stroke||e.pointerId!==stroke.id)return;e.preventDefault();
+   if(stroke.marquee){const p=position(e);if(p){selectRect(stroke.start,p);toggle();}return;}
    const points=typeof e.getCoalescedEvents==="function"?e.getCoalescedEvents():[];
    for(const point of (points.length?points:[e])){const p=position(point);if(p){segment(stroke.last,p);stroke.last=p;}}
    compositeStroke();
  }
  function end(e,cancel=false){
    if(!stroke||e.pointerId!==stroke.id)return;
+   if(stroke.marquee){
+     const captured=stroke;stroke=null;
+     if(cancel){selection=captured.oldSelection;selectionGuides();note("Canceled selection; retained previous boundary.");}
+     else{const p=position(e);if(p)selectRect(captured.start,p);note("Selection set. Brush, eraser and region fill are now bounded by this native rectangle.");}
+     if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
+     toggle();return;
+   }
    if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)segment(stroke.last,p);compositeStroke();}
-   const old=stroke.old;stroke=null;
+   const old=stroke.old,noIntersection=stroke.settings.selection&&!stroke.didComposite;stroke=null;
    if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
-   if(cancel){put(old);note("Canceled unfinished stroke.");}else{remember(old);note("Stroke drawn on candidate artwork.");}
+   if(cancel){put(old);note("Canceled unfinished stroke.");}
+   else if(noIntersection){note("Stroke did not intersect the selection; artwork unchanged.");}
+   else{remember(old);note("Stroke drawn on candidate artwork.");}
    toggle();
  }
  function validate(a,display){
@@ -288,7 +336,7 @@ SCRIPT = r"""
      // Decode the exact validated bytes, not a second read of an input file.
      const blob=new Blob([bytes],{type:"image/png"});url=URL.createObjectURL(blob);
      const im=await load(url,true);
-     remember(state());ctx.clearRect(0,0,w,h);ctx.drawImage(im,0,0);origin={exact,normalized:snapshot().data};
+     remember(state());ctx.clearRect(0,0,w,h);ctx.drawImage(im,0,0);origin={exact,normalized:snapshot().data};selection=null;guides();
      note("Reopened a local registered PNG. The previous artwork is available through Undo; no source file was changed.");
    }catch(e){note(e.message,true);}finally{if(url)URL.revokeObjectURL(url);busy=false;toggle();}
  }
@@ -310,19 +358,21 @@ SCRIPT = r"""
  el("identity").textContent="Prepared handoff "+d.handoff_sha256+" · candidate "+d.entry.candidate;
  for(const pin of d.pins){const li=document.createElement("li");li.textContent=pin.id+" · "+pin.point.join(", ");el("pin-list").append(li);}
  if(typeof d.context==="string"&&d.context.startsWith("data:image/png;base64,"))el("context").src=d.context;
- for(const k of ["brush","eraser","fill","pick"])el(k).addEventListener("click",()=>select(k));
+ for(const k of ["brush","eraser","fill","pick","marquee"])el(k).addEventListener("click",()=>select(k));
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
  for(const k of ["size","opacity","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="opacity"?"%":" / 64"));
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
  art.addEventListener("pointerup",e=>end(e));art.addEventListener("pointercancel",e=>end(e,true));art.addEventListener("lostpointercapture",e=>end(e,true));
+ el("clear-selection").addEventListener("click",clearSelection);
  el("undo").addEventListener("click",undoStep);el("redo").addEventListener("click",redoStep);el("download").addEventListener("click",()=>download());el("draft").addEventListener("click",()=>download(true));el("reopen").addEventListener("change",reopen);
  document.addEventListener("keydown",e=>{
    if(["INPUT","TEXTAREA","SELECT"].includes(e.target?.tagName))return;
    const key=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&key==="z"){e.preventDefault();e.shiftKey?redoStep():undoStep();}
    else if((e.ctrlKey||e.metaKey)&&key==="y"){e.preventDefault();redoStep();}
-   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick"}[key]);
+   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee"}[key]);
+   else if(key==="escape")clearSelection();
  });
  toggle();
  try{
@@ -336,11 +386,12 @@ SCRIPT = r"""
 BODY = """
 <header><div class="badge">Animei / artist painter</div><h1 id="title">Registered cel</h1><p id="summary"></p><small id="identity" class="meta"></small></header>
 <main class="grid"><section class="panel"><div class="toolbar" aria-label="Paint tools">
-<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button>
+<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button><button id="marquee" aria-pressed="false">Select rectangle · M</button><button id="clear-selection" disabled>Clear selection</button>
 <label>Ink <input id="color" type="color" value="#263847"></label>
 <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
 <label>Zoom <select id="zoom"><option value="">Fit</option><option value="z150">150%</option><option value="z200">200%</option><option value="z300">300%</option></select></label></div>
 <div class="stage-scroll"><div class="stage" id="stage"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas></div></div>
+<p id="selection-status" class="muted" role="status">Selection off · entire cel</p>
 <div class="toolbar"><span id="history" class="muted"></span><button id="draft" disabled>Save draft PNG</button><button class="primary" id="download" disabled>Download candidate PNG</button></div>
 <p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>
 <p class="muted">Temporary session, no automatic save. Exact seeded straight RGBA is retained where displayed pixels remain unchanged. Save a draft PNG to reopen and continue painting, or download a validated candidate before closing. Paint and erase only the active raster; guides and original source remain separate. Translucent opacity applies once per entire stroke: repeated pointer samples do not repeatedly darken the stroke interior.</p></section>
@@ -349,7 +400,7 @@ BODY = """
 <label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>
 <p><label><input id="lock-alpha" type="checkbox"> Lock silhouette (recolor visible ink only)</label></p>
 <label class="field">Region fill tolerance <span id="tolerance-label">0 / 64</span><input id="tolerance" type="range" min="0" max="64" value="0"></label>
-<small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase.</small>
+<small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle with Select, then choose brush, eraser or fill to work only within its pixel boundary. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>
 <p><label><input id="pressure" type="checkbox" checked> Pen pressure when available</label></p>
 <p><label><input id="previous" type="checkbox" checked> Previous onion (blue)</label></p>
 <p><label><input id="following" type="checkbox" checked> Following onion (pink)</label></p>

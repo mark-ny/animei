@@ -150,6 +150,32 @@ class FrameDeliveryTests(unittest.TestCase):
         self.assertTrue(delivery.verify(self.source,roots)["valid"])
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg unavailable")
+    def test_preflight_claims_in_later_job_must_be_decoded_before_publish(self):
+        roots=self.prepare()
+        output=self.root/"out.mp4"
+        row=roots[1]/"frame_000000/record.json";original=row.read_bytes()
+        doc=json.loads(original);doc["png"]["rgba_sha256"]="0"*64
+        doc["sha256"]=frame_job._digest({k:v for k,v in doc.items() if k!="sha256"})
+        row.write_bytes(frame_job._canonical(doc))
+        with self.assertRaisesRegex(ValueError,"pixels changed"):
+            delivery.export(self.source,roots,output)
+        self.assertFalse(output.exists());row.write_bytes(original)
+        def short_encode(view,movie,**kw):
+            for i in range(5):view.frame(i)
+            movie.write_bytes(b"private output")
+            return {}
+        with patch.object(delivery,"render",short_encode):
+            with self.assertRaisesRegex(ValueError,"did not decode every"):
+                delivery.export(self.source,roots,output)
+        self.assertFalse(output.exists())
+        def wrong_order(view,movie,**kw):view.frame(5)
+        with patch.object(delivery,"render",wrong_order):
+            with self.assertRaisesRegex(ValueError,"exactly once in order"):
+                delivery.export(self.source,roots,output)
+        self.assertFalse(output.exists())
+        self.assertEqual(delivery.export(self.source,roots,output)["decoded_frames"],11)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg unavailable")
     def test_recheck_rejects_mid_export_mutation_and_never_publishes(self):
         roots=self.prepare()
         row=roots[1]/"frame_000000/record.json"
