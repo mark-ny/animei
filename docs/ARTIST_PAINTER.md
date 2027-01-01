@@ -67,7 +67,21 @@ Each editor opens with the current registered drawing as its editable raster:
   transient, not a drawing action: Undo/Redo operates on artwork; seed and
   reopen replace the whole drawing and explicitly clear selection. Saved PNGs
   contain artwork only, not selection metadata. This hard rectangular lock
-  is intended for controlled local finishing, not a lasso or fuzzy mask.
+  is intended for controlled local finishing, not a fuzzy mask.
+- For bent or irregular regions, use **Freehand lasso** (**L**). Drag a contour
+  in native drawing coordinates and release to close it. Brush, eraser and
+  region fill then affect only pixels whose centers are inside the closed
+  outline. The lasso uses the even-odd rule (including for self-crossing
+  outlines), with half-open scanline boundaries, not antialiased Canvas
+  selection coverage. This is useful for a hair lock, sleeve fold or local
+  iris rim where a bounding rectangle would include unrelated ink. Keep
+  silhouette lock enabled for palette adjustments; the lasso itself does not
+  protect alpha *inside* the selected shape. An empty, canceled or excessively
+  long/complex trace preserves the last selection instead of enabling
+  unrestricted painting. The yellow contour is an overlay guide, never
+  exported. The displayed selected-pixel count is the actual hard mask.
+  Freehand lasso and rectangular marquee replace one another; selection is
+  transient and separate from Undo/Redo and exact PNG approval.
 - Select an ink color or sample a color from the artwork itself. Use **B**, **E**,
   **F**, **I** for brush, eraser, region fill, picker; **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z** or
   **Ctrl/Cmd+Y** for undo/redo. Buttons also provide undo/redo.
@@ -288,6 +302,47 @@ case, cancellation, undo/redo, seed/reset, and draft reopen. A simulated
 returning to fit. Neither this raster test nor the actual native project
 review substitutes for interactive verification in a browser or stylus.
 
+## Contour-local hair finishing with freehand lasso
+
+The original near-angle `head-art` hold at `[12,18)` can be reused from
+the silhouette-safe palette exercise. Instead of a rectangle, lasso the
+existing upper hair highlight and its neighboring top-right reflected-light
+band. Keep the colder left hair lock, underlying ink contours and face
+untouched. Use connected fill at low tolerance on the existing hair
+highlight, then a couple of small locked brush strokes in a warmer reflected
+color. This exercise is a local palette correction, not new character art.
+
+For an exact test-backend reproduction, use the same source-bound preparation
+as the silhouette-safe exercise, and substitute the following recipe:
+
+```json
+[
+  {"kind":"lasso","points":[[454,234],[477,208],[509,185],[548,178],[596,186],[641,201],[685,222],[720,257],[747,298],[746,333],[724,319],[698,300],[671,284],[644,267],[619,255],[595,244],[569,237],[544,232],[519,234],[491,236],[470,238],[454,234]]},
+  {"kind":"fill","color":"#b4ae87","opacity":34,"tolerance":10,"point":[550.5,225.5]},
+  {"kind":"fill","color":"#e0c49a","opacity":44,"tolerance":10,"point":[530.5,220.5]},
+  {"kind":"paint","color":"#cbbb95","size":2,"opacity":40,"lockAlpha":true,"points":[[531.0,220.0],[550.0,220.0],[568.0,224.0],[589.0,230.0],[610.0,236.0],[632.0,247.0],[654.0,257.0],[675.0,271.0],[696.0,285.0]]},
+  {"kind":"paint","color":"#b9a982","size":4,"opacity":18,"lockAlpha":true,"points":[[440.0,232.0],[475.0,222.0],[506.0,213.0],[545.0,210.0],[579.0,215.0],[616.0,225.0],[650.0,238.0],[692.0,263.0],[744.0,306.0]]}
+]
+```
+
+The `lasso` recipe action dispatches the real generated pointer handlers:
+a native contour is traced and automatically closed on release. At low
+opacity the last locked brush deliberately crosses the lasso bounds; the
+editable art remains protected outside the selected shape.
+
+Measured native Canvas candidate: 15,548 pixel centers selected, 6,173 local
+straight-RGBA pixels changed, 32 of them at partially transparent edges.
+All 2,058,052 pixels outside the lasso remain byte-exact, including 21,519
+visible ink pixels **inside its bounding rectangle** that a simple marquee
+would not protect. All 2,073,600 alpha samples and 1,808,610 fully transparent
+RGBA pixels are identical. The original/candidate crop was inspected; the
+existing teal highlight is warmer without a silhouette or facial change.
+The native test also verifies concave and self-crossing selection, canceled
+and empty traces, point-cap rejection, scrolling/zoom coordinates, bounded
+paint/fill/erase, unchanged history on a notch-only stroke, undo/redo, draft
+reopen, and isolated revision. This is real raster verification using a
+simulated DOM, not an interactive browser/stylus demonstration.
+
 ## Bounds, safety, and remaining limitations
 
 The current source guard allows one to four registered standalone held-cel
@@ -302,8 +357,16 @@ history allowance (at least one local state). Region fill uses a bounded
 there is no unbounded recursion or scan outside the registered image. Selected
 brush/eraser operations use the existing bounded coverage mask (including at
 full opacity) and clip actual writes to integer rectangle bounds; selected
-fill constrains its traversal. No extra full-size selection mask is kept.
-Selection movement redraws only the registration overlay. This is not a guarantee on total
+fill constrains its traversal. The rectangular selection needs no full-size mask. A freehand lasso uses
+one bounded byte per native pixel (maximum four million), and its scanline
+work is capped at 512 accepted trace points and four million edge checks;
+redundant samples within one native pixel are ignored, and a trace exceeding
+the bound is rejected, not silently simplified. While dragging, only the
+display overlay is redrawn. On a lasso-constrained stroke, the existing
+bounded coverage mask is cleared outside the hard selection before actual
+compositing; a fill cannot traverse outside the mask. The previous mask may
+be retained temporarily during a replacement trace. Selection movement
+redraws only the registration overlay. This is not a guarantee on total
 browser RAM, decode allocations or a different workstation; use the existing
 ORA editor route if the page or a normal browser's resources are insufficient.
 
@@ -316,8 +379,8 @@ private. Nothing is uploaded or applied automatically.
 
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
-Krita replacement. It includes a hard rectangular editing boundary; it has
-no lasso, feathering, selection transforms, stroke smoothing, editable vector
+Krita replacement. It includes hard rectangular and freehand lasso editing boundaries; it has
+no feathering, selection transforms, stroke smoothing, editable vector
 paths or full-project live composition. Tests include actual generated
 event handlers with the real Node Canvas raster backend, exact untouched
 straight-RGBA checks, draft reopen, erasure, undo/redo, invalid file and

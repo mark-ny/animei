@@ -16,6 +16,7 @@ from .timeline import Project, _stamp
 from .project_bundle import _rename_noreplace, _open_contained
 from .project_history import _canonical, _unique_object
 from .rendering import make_cache
+from .raster_bytes import update_rgba_digest
 
 FORMAT = "animei-rgba-sequence-1"
 MANIFEST = "sequence.json"
@@ -77,7 +78,9 @@ class _CappedWriter:
 def _rgba_hash(frame):
     if frame.mode != "RGBA":
         fail("sequence source must render actual RGBA pixels")
-    return hashlib.sha256(frame.tobytes()).hexdigest()
+    digest = hashlib.sha256()
+    update_rgba_digest(digest, frame)
+    return digest.hexdigest()
 
 
 def _decoded_png(root, name, size, remaining):

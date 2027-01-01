@@ -16,6 +16,7 @@ import weakref
 
 from PIL import Image
 from .core import fail, integer
+from .raster_bytes import raster_chunks, update_rgba_digest
 
 
 SOURCE_PROTECT_ACCESSES = 128
@@ -323,7 +324,7 @@ def profile(scene, cache_mib=0, start=0, step=1, max_frames=120):
         elapsed = time.monotonic() - begin
         total += elapsed
         slowest = max(slowest, elapsed)
-        digest.update(im.tobytes())
+        update_rgba_digest(digest, im)
     result = dict(sampled_frames=len(indices), first_frame=indices[0],
                 last_frame=indices[-1], frame_step=step, size=list(scene.size),
                 rgba_sha256=digest.hexdigest(), render_seconds=round(total, 4),
@@ -355,6 +356,13 @@ def _write_all(stream, data):
         pending = pending[wrote:]
 
 
+def _write_rgb_frame(stream, frame):
+    # Submit one whole frame as a single deadline-bound job, but avoid
+    # retaining a whole RGB conversion and packed pixel buffer at once.
+    for chunk in raster_chunks(frame, "RGB"):
+        _write_all(stream, chunk)
+
+
 def _encode(args, scene, cache, stall_timeout=120):
     """One raw frame in flight; kill stalled FFmpeg to release blocked writes."""
     from .frame_reuse import make_frame_reuse
@@ -366,9 +374,8 @@ def _encode(args, scene, cache, stall_timeout=120):
             try:
                 for n in range(scene.frames):
                     frame = reuse.frame(n) if reuse is not None else scene.frame(n, patch_cache=cache)
-                    data = frame.convert("RGB").tobytes()
+                    job = pool.submit(_write_rgb_frame, proc.stdin, frame)
                     del frame
-                    job = pool.submit(_write_all, proc.stdin, data)
                     try:
                         job.result(timeout=stall_timeout)
                     except TimeoutError as exc:

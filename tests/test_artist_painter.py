@@ -219,6 +219,77 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    rect([8,8],[9,9]);get("seed-following").click();assert.match(get("selection-status").textContent,/Selection off/);get("undo").click();assert(painted.equals(pixels()));
    rect([8,8],[9,9]);await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");assert.match(get("selection-status").textContent,/Selection off/);assert(painted.equals(pixels()));
+ }else if(mode==="lasso"){
+   // A concave L shape: its bounding rectangle alone would wrongly allow
+   // the upper-right notch. Pixel center inclusion is independently known.
+   const contour=[[7,8],[12,8],[12,12],[17,12],[17,15],[7,15],[7,8]];
+   const inside=(x,y)=>x>=7&&x<17&&y>=8&&y<15&&(x<12||y>=12);
+   const lasso=points=>{get("lasso").click();stroke(points);};
+   const protectedOutside=(before,after)=>{
+     for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(!inside(x,y)){
+       const i=(y*w+x)*4;assert(before.subarray(i,i+4).equals(after.subarray(i,i+4)),"lasso leaked at "+x+","+y);
+     }
+   };
+   // Use nondefault coordinates and zoom; reverse winding gives same mask.
+   get("zoom").value="z200";get("zoom").emit("change");
+   displayScale=2;displayLeft=-13;displayTop=-47;
+   lasso(contour.slice().reverse());
+   assert.match(get("selection-status").textContent,/50 native pixels editable/);
+   assert(initial.equals(pixels())&&get("undo").disabled&&get("download").disabled);
+   get("pin-guides").checked=false;get("pin-guides").emit("change");
+   assert(pinctx.getImageData(0,0,w,h).data.some(v=>v>0));
+   get("zoom").value="";get("zoom").emit("change");
+   displayScale=.5;displayLeft=10;displayTop=20;
+   // A click, a collinear path, canceled drag, and oversized traced path
+   // preserve the previous selection, instead of accidentally unmasking.
+   lasso([[1,1]]);assert.match(get("status").textContent,/enclosed no native pixels/);
+   lasso([[1,1],[4,4],[7,7]]);assert.match(get("status").textContent,/enclosed no native pixels/);
+   get("lasso").click();pointer("pointerdown",1,1);pointer("pointermove",2,2);pointer("pointercancel",2,2);
+   assert.match(get("status").textContent,/Canceled lasso/);
+   pointer("pointerdown",1,1);for(let i=0;i<520;i++)pointer("pointermove",i%2?1:3,1);
+   pointer("pointerup",1,1);assert.match(get("status").textContent,/exceeded 512 points/);
+   assert.match(get("selection-status").textContent,/50 native pixels editable/);
+   assert(initial.equals(pixels())&&get("undo").disabled);
+   // Notch is in the bbox but must remain unchanged; no spurious undo.
+   paint("#ffffff",1,[[15.5,9.5]]);assert(initial.equals(pixels()));assert(get("undo").disabled);
+   assert.match(get("status").textContent,/did not intersect/);
+   // Region fill cannot start in the notch or traverse outside the contour.
+   get("fill").click();get("color").value="#88ccee";get("tolerance").value="0";
+   pointer("pointerdown",15.5,9.5);assert(initial.equals(pixels()));
+   assert.match(get("status").textContent,/inside the selection/);
+   pointer("pointerdown",8.5,9.5);const filled=pixels();protectedOutside(initial,filled);
+   assert.deepEqual(rgba(8,9),[136,204,238,255]);assert.deepEqual(rgba(16,13),[136,204,238,255]);
+   assert.deepEqual(rgba(15,9),[165,102,68,255]);
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(filled.equals(pixels()));
+   // Opaque paint, partial and full erasure, locked paint with alpha kept.
+   paint("#cfa042",8,[[1.5,10.5],[23.5,10.5]]);
+   const painted=pixels();protectedOutside(initial,painted);
+   assert.deepEqual(rgba(7,10),[207,160,66,255]);assert.deepEqual(rgba(16,13),[207,160,66,255]);
+   get("opacity").value="50";get("eraser").click();get("size").value="4";stroke([[1.5,10.5],[23.5,10.5]]);
+   const erased=pixels();protectedOutside(initial,erased);assert(rgba(8,10)[3]>=127&&rgba(8,10)[3]<=128);
+   get("undo").click();assert(painted.equals(pixels()));
+   get("opacity").value="100";get("eraser").click();stroke([[1.5,10.5],[23.5,10.5]]);
+   assert.equal(rgba(8,10)[3],0);protectedOutside(initial,pixels());
+   get("undo").click();assert(painted.equals(pixels()));
+   get("opacity").value="50";get("lock-alpha").checked=true;
+   paint("#9ba0b1",8,[[1.5,11.5],[23.5,11.5]]);
+   const locked=pixels();protectedOutside(initial,locked);for(let i=3;i<locked.length;i+=4)assert.equal(locked[i],painted[i]);
+   get("undo").click();assert(painted.equals(pixels()));
+   get("brush").click();pointer("pointerdown",1.5,11.5);pointer("pointermove",23.5,11.5);pointer("pointercancel",23.5,11.5);
+   assert(painted.equals(pixels()));
+   // SelectionGuide is not art. Clearing/replacing selection is transient.
+   get("clear-selection").click();assert.match(get("selection-status").textContent,/Selection off/);
+   assert(pinctx.getImageData(0,0,w,h).data.every(v=>v===0));assert(painted.equals(pixels()));
+   // Even-odd self-crossing contour: two equal triangular lobes, center
+   // crossing sits at integer (12,12), not a pixel center.
+   lasso([[8,8],[16,16],[8,16],[16,8],[8,8]]);
+   assert.match(get("selection-status").textContent,/32 native pixels editable/);
+   assert(painted.equals(pixels()));
+   lasso(contour);get("seed-following").click();assert.match(get("selection-status").textContent,/Selection off/);
+   get("undo").click();assert(painted.equals(pixels()));
+   lasso(contour);await get("draft").click();await waitDownload();const draft=download.blob;download=null;
+   get("reopen").files=[draft];await get("reopen").emit("change");
+   assert.match(get("selection-status").textContent,/Selection off/);assert(painted.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
    for(const row of recipe){get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;if(row.kind==="paint")paint(row.color,row.size,row.points);
@@ -226,6 +297,7 @@ function paint(color,width,points){get("brush").click();get("color").value=color
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
      else if(row.kind==="select"){get("marquee").click();stroke(row.points);}
+     else if(row.kind==="lasso"){get("lasso").click();stroke(row.points);}
      else if(row.kind==="clear")get("clear-selection").click();
      else throw Error("unknown trusted test recipe");}
  }else throw Error("bad test mode");
@@ -385,6 +457,29 @@ class ArtistPainterTests(unittest.TestCase):
                     if not (7<=x<17 and 8<=y<15):
                         self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
             self.assertEqual(candidate.getpixel((11,6)),current.getpixel((11,6)))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        self.assertFalse((self.root/"revision").exists())
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_native_lasso_clips_concave_and_all_tools_and_preserves_project(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"lasso")
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertNotEqual(candidate.tobytes(),current.tobytes())
+            for y in range(24):
+                for x in range(24):
+                    if not (7<=x<17 and 8<=y<15 and (x<12 or y>=12)):
+                        self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
         plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
         self.assertEqual(plan["changed_project_frames"],[7,8])
         self.assertFalse((self.root/"revision").exists())

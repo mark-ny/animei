@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.52.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.53.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.53: Signalglass acting, native freehand selection, and bounded frame transport
+
+- An original four-second Signalglass acting study raises an optical prop through separately rendered clothing and hand poses, aligns it to the eye, and settles into a sighting posture. See `docs/COURIER_SIGNALGLASS.md`. This is editable stylized animation, not production-grade automatic character art.
+- Native-pixel freehand lasso selection constrains brush, eraser and connected recoloring to irregular shapes while protecting the exact guarded artist revision workflow. See `docs/ARTIST_PAINTER.md`. Browser/stylus acceptance remains unverified.
+- Bound packed RGBA hashing and raw RGB encoder transport to full-width row bands, retaining exact pixel bytes and frame-clock verification. See `docs/RASTER_STRIPS.md`. The smaller transient buffers do not guarantee faster rendering or overall memory on every project.
 
 ## Version 0.52: windcatch acting, precision selection, and single-decode delivery
 

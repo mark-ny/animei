@@ -22,12 +22,13 @@ SCRIPT = r"""
  const refs=new Map(),roles=d.entry.roles,undo=[],redo=[];
  const limit=Math.max(1,Math.min(24,Math.floor(48*1024*1024/(12*w*h))));
  let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null,selection=null;
+ const MAX_LASSO_POINTS=512,MAX_LASSO_EDGE_CHECKS=4_000_000;
  function note(message,error=false){el("status").textContent=message;el("status").dataset.error=String(error);}
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance"])el(id).disabled=!ready||busy||!!stroke;
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
-   el("selection-status").textContent=selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
+   el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    el("download").disabled=!ready||busy||!!stroke||!changed;
    el("draft").disabled=!ready||busy||!!stroke||!changed;el("reopen").disabled=!ready||busy||!!stroke;
    el("history").textContent="Undo "+undo.length+" / "+limit+" · Redo "+redo.length;
@@ -67,7 +68,11 @@ SCRIPT = r"""
        pc.beginPath();pc.arc(x+.5,y+.5,radius,0,Math.PI*2);pc.stroke();pc.strokeStyle="#ffdd5d";pc.lineWidth=1.5;
        pc.beginPath();pc.moveTo(x-radius-2,y+.5);pc.lineTo(x+radius+2,y+.5);pc.moveTo(x+.5,y-radius-2);pc.lineTo(x+.5,y+radius+2);pc.stroke();}
    }
-   if(selection){
+   if(stroke?.lasso){
+     polygonGuide(stroke.points,false);
+   }else if(selection?.mask){
+     polygonGuide(selection.points,true);
+   }else if(selection){
      const [x,y,r,b]=selection;
      // This hard pixel boundary is a display-only guide. No fractional
      // selection edge or decorative outline can enter a candidate PNG.
@@ -75,7 +80,54 @@ SCRIPT = r"""
      pc.strokeStyle="#ffdd5d";pc.lineWidth=1;pc.strokeRect(x,y,r-x,b-y);
    }
  }
- function contains(x,y){return !selection||(x>=selection[0]&&y>=selection[1]&&x<selection[2]&&y<selection[3]);}
+ function polygonGuide(points,closed){
+   if(!points.length)return;
+   for(const [color,width] of [["#141b25",3],["#ffdd5d",1]]){
+     pc.beginPath();pc.moveTo(points[0].x,points[0].y);
+     for(const point of points.slice(1))pc.lineTo(point.x,point.y);
+     if(closed)pc.closePath();
+     pc.strokeStyle=color;pc.lineWidth=width;pc.stroke();
+   }
+ }
+ function contains(x,y){return !selection||(x>=selection[0]&&y>=selection[1]&&x<selection[2]&&y<selection[3]&&(!selection.mask||selection.mask[y*w+x]===1));}
+ // Close a freehand polygon in native coordinates. Use the even-odd rule
+ // at pixel centers, with lower-inclusive/upper-exclusive intersections.
+ // This is a hard editing mask, independent of browser path antialiasing.
+ // Only one bounded byte per native pixel is retained, never a color raster.
+ function lassoSelection(points){
+   if(points.length<3||points.length>MAX_LASSO_POINTS)return null;
+   const l=Math.max(0,Math.floor(Math.min(...points.map(p=>p.x))));
+   const t=Math.max(0,Math.floor(Math.min(...points.map(p=>p.y))));
+   const r=Math.min(w,Math.ceil(Math.max(...points.map(p=>p.x))));
+   const b=Math.min(h,Math.ceil(Math.max(...points.map(p=>p.y))));
+   if(l>=r||t>=b)return null;
+   if((b-t)*points.length>MAX_LASSO_EDGE_CHECKS)throw Error("Lasso exceeds native contour work limit; retained previous boundary. Draw a shorter contour.");
+   const mask=new Uint8Array(w*h);let count=0;
+   for(let y=t;y<b;y++){
+     const center=y+.5,crossings=[];
+     for(let i=0,j=points.length-1;i<points.length;j=i++){
+       const a=points[j],z=points[i];
+       if((a.y<=center&&center<z.y)||(z.y<=center&&center<a.y))
+         crossings.push(a.x+(center-a.y)*(z.x-a.x)/(z.y-a.y));
+     }
+     crossings.sort((a,b)=>a-b);
+     for(let i=0;i+1<crossings.length;i+=2){
+       const x0=Math.max(l,Math.ceil(crossings[i]-.5)),x1=Math.min(r,Math.ceil(crossings[i+1]-.5));
+       if(x1<=x0)continue;
+       mask.fill(1,y*w+x0,y*w+x1);count+=x1-x0;
+     }
+   }
+   if(!count)return null;
+   const bounds=[l,t,r,b];bounds.mask=mask;bounds.points=points;bounds.count=count;
+   return bounds;
+ }
+ function addLassoPoint(p,endpoint=false){
+   if(stroke.tooLong)return;
+   const last=stroke.points.at(-1);
+   if(Math.hypot(last.x-p.x,last.y-p.y)<(endpoint ? .01 : 1))return;
+   if(stroke.points.length>=MAX_LASSO_POINTS){stroke.tooLong=true;return;}
+   stroke.points.push(p);
+ }
  function selectRect(a,b){
    selection=[Math.floor(Math.min(a.x,b.x)),Math.floor(Math.min(a.y,b.y)),
      Math.min(w,Math.floor(Math.max(a.x,b.x))+1),Math.min(h,Math.floor(Math.max(a.y,b.y))+1)];
@@ -86,7 +138,7 @@ SCRIPT = r"""
    selection=null;selectionGuides();toggle();note("Selection cleared; all native pixels are editable.");
  }
  function position(e){
-   const r=art.getBoundingClientRect();if(!(r.width>0&&r.height>0))return null;
+   const r=art.getBoundingClientRect();if(!(r.width>0&&r.height>0&&Number.isFinite(e.clientX)&&Number.isFinite(e.clientY)))return null;
    // Clamp pointer capture to visible native boundaries; no wrap to another side.
    return {x:Math.max(0,Math.min(w-.001,(e.clientX-r.left)*w/r.width)),
      y:Math.max(0,Math.min(h-.001,(e.clientY-r.top)*h/r.height)),
@@ -125,6 +177,22 @@ SCRIPT = r"""
    if(stroke.settings.selection){const [l,t,r,b]=stroke.settings.selection;x=Math.max(x,l);y=Math.max(y,t);right=Math.min(right,r);bottom=Math.min(bottom,b);}
    const width=right-x,height=bottom-y;
    if(width<=0||height<=0)return;
+   // Mask out hard lasso exclusions before compositing. The cumulative
+   // stroke mask may collect new samples outside the lasso, but no excluded
+   // coverage is ever applied. Zeroing these pixels is safe because the
+   // selection is immutable for the whole stroke.
+   if(stroke.settings.selection?.mask){
+     const gate=stroke.settings.selection.mask;
+     const coverage=stroke.maskCtx.getImageData(x,y,width,height),a=coverage.data;
+     let active=false,cleared=false;
+     for(let yy=0,i=0;yy<height;yy++)for(let xx=0;xx<width;xx++,i+=4){
+       if(!a[i+3])continue;
+       if(gate[(y+yy)*w+x+xx])active=true;
+       else{a[i]=a[i+1]=a[i+2]=a[i+3]=0;cleared=true;}
+     }
+     if(cleared)stroke.maskCtx.putImageData(coverage,x,y);
+     if(!active)return;
+   }
    stroke.didComposite=true;
    ctx.putImageData(stroke.old.image,0,0,x,y,width,height);
    if(stroke.settings.lockAlpha){
@@ -154,7 +222,7 @@ SCRIPT = r"""
    }
  }
  function hexRGB(color){return [1,3,5].map(i=>parseInt(color.slice(i,i+2),16));}
- function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee"])el(k).setAttribute("aria-pressed",String(k===mode));}
+ function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee","lasso"])el(k).setAttribute("aria-pressed",String(k===mode));}
  // Four-connected region fill follows source color, not already-modified
  // values. A bounded queue visits each native pixel at most once: no stack
  // recursion and no allocations proportional to an untrusted input size.
@@ -198,6 +266,10 @@ SCRIPT = r"""
      stroke={id:e.pointerId,marquee:true,start:p,oldSelection:selection};
      art.setPointerCapture(e.pointerId);selectRect(p,p);toggle();return;
    }
+   if(mode==="lasso"){
+     stroke={id:e.pointerId,lasso:true,points:[p],oldSelection:selection,tooLong:false};
+     art.setPointerCapture(e.pointerId);selectionGuides();toggle();return;
+   }
    if(mode==="pick"){
      const rgba=ctx.getImageData(Math.floor(p.x),Math.floor(p.y),1,1).data;
      if(rgba[3]===0){note("Color picker samples editable artwork only, not onion guides.",true);return;}
@@ -216,6 +288,10 @@ SCRIPT = r"""
    if(!stroke||e.pointerId!==stroke.id)return;e.preventDefault();
    if(stroke.marquee){const p=position(e);if(p){selectRect(stroke.start,p);toggle();}return;}
    const points=typeof e.getCoalescedEvents==="function"?e.getCoalescedEvents():[];
+   if(stroke.lasso){
+     for(const point of (points.length?points:[e])){const p=position(point);if(p)addLassoPoint(p);}
+     selectionGuides();return;
+   }
    for(const point of (points.length?points:[e])){const p=position(point);if(p){segment(stroke.last,p);stroke.last=p;}}
    compositeStroke();
  }
@@ -227,6 +303,15 @@ SCRIPT = r"""
      else{const p=position(e);if(p)selectRect(captured.start,p);note("Selection set. Brush, eraser and region fill are now bounded by this native rectangle.");}
      if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
      toggle();return;
+   }
+   if(stroke.lasso){
+     if(!cancel){const p=position(e);if(p)addLassoPoint(p,true);}
+     const captured=stroke;stroke=null;
+     let result=null,error=null;
+     if(!cancel&&!captured.tooLong){try{result=lassoSelection(captured.points);}catch(e){error=e.message;}}
+     if(result){selection=result;note("Lasso set. Brush, eraser and region fill are bounded by "+result.count+" native pixels.");}
+     else{selection=captured.oldSelection;note(cancel?"Canceled lasso; retained previous boundary.":captured.tooLong?"Lasso exceeded 512 points; retained previous boundary. Draw a shorter contour.":(error||"Lasso enclosed no native pixels; retained previous boundary."),!cancel);}
+     selectionGuides();if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);toggle();return;
    }
    if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)segment(stroke.last,p);compositeStroke();}
    const old=stroke.old,noIntersection=stroke.settings.selection&&!stroke.didComposite;stroke=null;
@@ -358,7 +443,7 @@ SCRIPT = r"""
  el("identity").textContent="Prepared handoff "+d.handoff_sha256+" · candidate "+d.entry.candidate;
  for(const pin of d.pins){const li=document.createElement("li");li.textContent=pin.id+" · "+pin.point.join(", ");el("pin-list").append(li);}
  if(typeof d.context==="string"&&d.context.startsWith("data:image/png;base64,"))el("context").src=d.context;
- for(const k of ["brush","eraser","fill","pick","marquee"])el(k).addEventListener("click",()=>select(k));
+ for(const k of ["brush","eraser","fill","pick","marquee","lasso"])el(k).addEventListener("click",()=>select(k));
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
@@ -371,7 +456,7 @@ SCRIPT = r"""
    if(["INPUT","TEXTAREA","SELECT"].includes(e.target?.tagName))return;
    const key=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&key==="z"){e.preventDefault();e.shiftKey?redoStep():undoStep();}
    else if((e.ctrlKey||e.metaKey)&&key==="y"){e.preventDefault();redoStep();}
-   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee"}[key]);
+   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m","l"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee",l:"lasso"}[key]);
    else if(key==="escape")clearSelection();
  });
  toggle();
@@ -386,7 +471,7 @@ SCRIPT = r"""
 BODY = """
 <header><div class="badge">Animei / artist painter</div><h1 id="title">Registered cel</h1><p id="summary"></p><small id="identity" class="meta"></small></header>
 <main class="grid"><section class="panel"><div class="toolbar" aria-label="Paint tools">
-<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button><button id="marquee" aria-pressed="false">Select rectangle · M</button><button id="clear-selection" disabled>Clear selection</button>
+<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button><button id="marquee" aria-pressed="false">Select rectangle · M</button><button id="lasso" aria-pressed="false">Freehand lasso · L</button><button id="clear-selection" disabled>Clear selection</button>
 <label>Ink <input id="color" type="color" value="#263847"></label>
 <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
 <label>Zoom <select id="zoom"><option value="">Fit</option><option value="z150">150%</option><option value="z200">200%</option><option value="z300">300%</option></select></label></div>
@@ -400,7 +485,7 @@ BODY = """
 <label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>
 <p><label><input id="lock-alpha" type="checkbox"> Lock silhouette (recolor visible ink only)</label></p>
 <label class="field">Region fill tolerance <span id="tolerance-label">0 / 64</span><input id="tolerance" type="range" min="0" max="64" value="0"></label>
-<small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle with Select, then choose brush, eraser or fill to work only within its pixel boundary. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>
+<small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle or trace a closed freehand lasso, then choose brush, eraser or fill to work only inside its hard pixel boundary. A lasso closes on release and retains the previous selection if the contour is empty or exceeds 512 points. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>
 <p><label><input id="pressure" type="checkbox" checked> Pen pressure when available</label></p>
 <p><label><input id="previous" type="checkbox" checked> Previous onion (blue)</label></p>
 <p><label><input id="following" type="checkbox" checked> Following onion (pink)</label></p>
