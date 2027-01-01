@@ -40,6 +40,20 @@ Each editor opens with the current registered drawing as its editable raster:
   handled by pointer events; canceled strokes restore their previous state.
   Translucent opacity is applied once per whole stroke, not per input
   sample; intentionally separate strokes may accumulate.
+- Set **Tip hardness** anywhere from 0% (fully soft falloff) to 100%
+  (the original crisp Canvas brush). Intermediate hardness keeps a small
+  full-strength core and smoothly feathers the remaining radius.
+  Brush and eraser share the tip; region fill ignores it. Use low opacity,
+  low hardness and silhouette lock for soft face shading, subtle reflected
+  light or a controlled hair gradient. The hard rectangle/lasso still
+  clips every write; the soft tip does not feather outside the selection.
+  Lower hardness uses native pixel-center distance to each round segment,
+  retaining the strongest coverage at each pixel through the entire stroke.
+  Retracing the same constant-width path does not repeatedly intensify its
+  soft edges, while intentionally separate strokes can build up shading.
+  At very small widths, subpixel placement may result in no affected pixel;
+  keep 100% hardness for fine crisp linework. Pressure still varies width
+  using each segment's average pressure when a pen supplies it.
 - Enable **Lock silhouette** when painting shadows, tint or rim lighting over
   existing ink. Brush color changes are clipped to the pre-stroke visible
   raster, with the existing alpha kept at every pixel (including antialiased
@@ -343,6 +357,64 @@ paint/fill/erase, unchanged history on a notch-only stroke, undo/redo, draft
 reopen, and isolated revision. This is real raster verification using a
 simulated DOM, not an interactive browser/stylus demonstration.
 
+## Soft-tip face and hair lighting (original native exercise)
+
+For the existing near-angle `head-art` pose, reuse the exact guarded
+`[12,18)` source request and native 1080×1920 cel from the earlier
+silhouette-safe palette exercise. The soft brush supports a quieter
+interior lighting pass rather than replacing the character drawing:
+define a lasso safely inside the face contour and paint small, subtle
+cool shadow and warm highlight transitions. Keep the silhouette locked
+to retain the alpha of every existing edge. Trace another lasso around
+the hair highlight; paint restrained reflected light with a low-hardness
+tip. The separate eye, brow, mouth and body art is unchanged.
+
+For a reproducible optional *test-backend* exercise (not an interactive
+browser claim), save the following as `brush-recipe.json`, use the
+source-bound `artist_pass prepare` or independent project-cel prepare and
+painter commands above, then run `native_handler(..., "recipe",
+"brush-recipe.json")` as in the previous exercises. The recipe's
+`hardness` setting drives the same UI control and real pointer handlers;
+the absence of a value means the default 100% crisp tip.
+
+```json
+[
+  {"kind":"lasso","points":[[420,481],[452,462],[489,438],[525,405],[546,383],[582,397],[624,412],[663,428],[695,455],[713,494],[719,538],[720,597],[714,660],[696,728],[674,791],[638,847],[602,887],[557,906],[527,896],[480,872],[439,826],[406,776],[383,715],[374,658],[375,609],[392,548],[406,507],[420,481]]},
+  {"kind":"paint","color":"#9a5b61","size":96,"hardness":4,"opacity":23,"lockAlpha":true,"points":[[403,602],[409,635],[418,671],[434,700],[448,714]]},
+  {"kind":"paint","color":"#9d5d5b","size":96,"hardness":8,"opacity":19,"lockAlpha":true,"points":[[444,741],[453,766],[469,797],[489,827],[515,851],[544,870]]},
+  {"kind":"paint","color":"#b77868","size":80,"hardness":12,"opacity":20,"lockAlpha":true,"points":[[672,747],[657,777],[638,806],[618,833],[588,858],[557,876]]},
+  {"kind":"paint","color":"#ffe1b0","size":96,"hardness":4,"opacity":26,"lockAlpha":true,"points":[[592,471],[620,485],[642,503],[658,530],[669,561],[676,587]]},
+  {"kind":"paint","color":"#ffcda1","size":96,"hardness":9,"opacity":24,"lockAlpha":true,"points":[[665,657],[658,674],[650,690],[640,702]]},
+  {"kind":"paint","color":"#f9bc98","size":70,"hardness":3,"opacity":18,"lockAlpha":true,"points":[[482,692],[494,696],[512,701]]},
+  {"kind":"paint","color":"#ffe1aa","size":27,"hardness":12,"opacity":33,"lockAlpha":true,"points":[[610,651],[613,668],[615,687],[617,706],[616,721]]},
+  {"kind":"lasso","points":[[348,408],[364,363],[391,317],[424,284],[467,250],[497,233],[534,223],[568,224],[608,237],[647,257],[681,282],[714,315],[726,355],[709,365],[684,338],[650,313],[614,289],[580,271],[548,262],[512,268],[476,286],[443,314],[409,352],[385,400],[366,434],[348,408]]},
+  {"kind":"paint","color":"#b6bc98","size":74,"hardness":6,"opacity":26,"lockAlpha":true,"points":[[453,277],[482,252],[516,237],[551,234],[583,240],[613,252],[648,271],[679,294],[704,320]]},
+  {"kind":"paint","color":"#7cb1b9","size":54,"hardness":3,"opacity":27,"lockAlpha":true,"points":[[376,399],[392,364],[413,330],[437,302],[467,279]]},
+  {"kind":"clear"}
+]
+```
+
+Review the candidate with the actual project-cel or artist-pass review
+command and explicitly accept only the exact reviewed plan. The source
+drawing and source project stay unchanged; the change is scoped to one
+held cel and its selected interval. The same boundary/alpha protections
+as the existing native painter apply; soft tips do not make an
+automatically matched multi-pose lighting pass. Real artist acceptance
+must also inspect adjacent shots and maintain lighting continuity across
+other poses.
+
+Measured on the optional native Canvas backend: the two independently
+checked lasso regions cover 151,674 native pixel centers; 88,978 actual
+local RGBA pixels changed, including 71,357 within the face region and
+17,621 within the hair region. All 2,073,600 alpha samples are identical
+(including the one partly transparent pixel whose RGB was edited), all
+1,808,610 fully transparent pixels remain straight-RGBA exact, and all
+1,921,926 pixels outside the two selections are unchanged. The actual
+composed before/after reviewed head pose shows the softer light/shadow
+transitions; separately registered expression, neck and coat artwork
+remain unchanged. The experiment is a finishing pass, not a guarantee
+of professional character artwork, pose acting or real-time input speed.
+
 ## Bounds, safety, and remaining limitations
 
 The current source guard allows one to four registered standalone held-cel
@@ -366,7 +438,13 @@ display overlay is redrawn. On a lasso-constrained stroke, the existing
 bounded coverage mask is cleared outside the hard selection before actual
 compositing; a fill cannot traverse outside the mask. The previous mask may
 be retained temporarily during a replacement trace. Selection movement
-redraws only the registration overlay. This is not a guarantee on total
+redraws only the registration overlay. Soft-tip coverage computes at most the bounded native segment
+rectangle per pointer sample (maximum four million pixel centers), using
+the existing temporary raster and at most one RGBA segment read in
+addition to the existing guarded compositing path. The 100% hard tip
+retains the original fast path; soft tips use extra CPU work for pixel
+distances and do not promise interactive latency on all hardware.
+This is not a guarantee on total
 browser RAM, decode allocations or a different workstation; use the existing
 ORA editor route if the page or a normal browser's resources are insufficient.
 
@@ -380,7 +458,7 @@ private. Nothing is uploaded or applied automatically.
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
 Krita replacement. It includes hard rectangular and freehand lasso editing boundaries; it has
-no feathering, selection transforms, stroke smoothing, editable vector
+no selection feathering, selection transforms, curve smoothing, editable vector
 paths or full-project live composition. Tests include actual generated
 event handlers with the real Node Canvas raster backend, exact untouched
 straight-RGBA checks, draft reopen, erasure, undo/redo, invalid file and

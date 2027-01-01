@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.53.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.54.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.54: original Rainlight acting, soft cel finishing, and direct RGB packing
+
+- Rainlight is a new 5.5-second native HD character-led study, with original three-quarter portrait drawings, separately inked eye and expression changes, articulated hand and sleeve, hair and scarf exposures, and a moth relighting a lantern. See `docs/RAINLIGHT.md`. This is stylized limited animation, not automatic studio-quality art.
+- Optional graduated soft brush and eraser tips in the registered cel painter support restrained reflected light and shading with maximum per-stroke coverage, preserving selection, silhouette and guarded revision checks. See `docs/ARTIST_PAINTER.md`. Real browser and stylus acceptance remain unverified.
+- Direct public Pillow RGB24 packing avoids an intermediate RGB raster per bounded strip when supported, preserving exact color and hidden RGB with a compatibility fallback. Isolated transport improved in tests; whole-project export did not show a consistent speed increase. See `docs/RASTER_STRIPS.md`.
 
 ## Version 0.53: Signalglass acting, native freehand selection, and bounded frame transport
 

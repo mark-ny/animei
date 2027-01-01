@@ -3,6 +3,7 @@ from hashlib import sha256
 import io
 import random
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -58,6 +59,35 @@ class RasterBytesTests(unittest.TestCase):
         with self.assertRaises(BrokenPipeError):
             _write_rgb_frame(dead, image)
         self.assertLess(len(dead.data), 1080*200*3)
+
+    def test_native_rgb_pack_avoids_intermediate_conversion_when_available(self):
+        image = Image.new("RGBA", (1080, 193), (10, 97, 201, 0))
+        image.putpixel((100, 192), (13, 89, 234, 255))
+        expected = image.convert("RGB").tobytes()
+        try:
+            image.tobytes("raw", "RGB")
+        except ValueError as exc:
+            if str(exc) == "No packer found from RGBA to RGB":
+                self.skipTest("Pillow build has no direct RGB packer")
+            raise
+        with patch.object(Image.Image, "convert", side_effect=AssertionError("unexpected conversion")):
+            self.assertEqual(b"".join(raster_chunks(image, "RGB")), expected)
+
+    def test_missing_rgb_packer_falls_back_without_hiding_other_errors(self):
+        image = Image.new("RGBA", (1080, 194), (240, 120, 15, 0))
+        expected = image.convert("RGB").tobytes()
+        original = Image.Image.tobytes
+
+        def missing(self, *args, **kwargs):
+            if self.mode == "RGBA" and args == ("raw", "RGB"):
+                raise ValueError("No packer found from RGBA to RGB")
+            return original(self, *args, **kwargs)
+
+        with patch.object(Image.Image, "tobytes", missing):
+            self.assertEqual(b"".join(raster_chunks(image, "RGB")), expected)
+        with patch.object(Image.Image, "tobytes", side_effect=ValueError("encoder failed")):
+            with self.assertRaisesRegex(ValueError, "encoder failed"):
+                next(raster_chunks(image, "RGB"))
 
     def test_non_rgba_compatibility(self):
         image = Image.new("P", (10, 10), 2)

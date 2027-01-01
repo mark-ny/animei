@@ -290,9 +290,66 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    lasso(contour);await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");
    assert.match(get("selection-status").textContent,/Selection off/);assert(painted.equals(pixels()));
+ }else if(mode==="soft"){
+   // Continuous soft coverage is strongest at the center and smoothly fades
+   // to zero at the radius. Repeated pointer samples and retracing preserve
+   // the exact mask for the same constant-width path.
+   get("hardness").value="20";get("hardness").emit("input");
+   assert.equal(get("hardness-label").textContent,"20%");
+   get("opacity").value="50";get("lock-alpha").checked=true;
+   paint("#efc68e",1,[[5,5]]);
+   assert(initial.equals(pixels())&&get("undo").disabled&&get("download").disabled);
+   assert.match(get("status").textContent,/covered no native pixel/);
+   paint("#efc68e",10,[[6.5,10.5],[17.5,10.5]]);
+   const sparse=pixels();
+   assert.deepEqual(rgba(12,10),[202,150,105,255]);
+   assert(rgba(12,12)[0]>rgba(12,14)[0]&&rgba(12,14)[0]>rgba(12,15)[0]);
+   assert.deepEqual(rgba(12,15),[165,102,68,255]);
+   for(let i=3;i<sparse.length;i+=4)assert.equal(sparse[i],initial[i]);
+   get("undo").click();assert(initial.equals(pixels()));
+   paint("#efc68e",10,[[6.5,10.5],[8.5,10.5],[12.5,10.5],[17.5,10.5],[9.5,10.5],[17.5,10.5]]);
+   assert(sparse.equals(pixels()),"soft stroke depends on sample density");
+   paint("#efc68e",10,[[6.5,10.5],[17.5,10.5]]);
+   assert(rgba(12,10)[0]>202);get("undo").click();assert(sparse.equals(pixels()));
+   get("undo").click();assert(initial.equals(pixels()));
+   // The exact silhouette lock applies to low-alpha edge RGB as well as
+   // solid pixels; a stroke on the edge must not add a visible background.
+   get("hardness").value="15";get("opacity").value="100";
+   paint("#f1dbd6",5,[[.5,1.5],[1.5,1.5]]);
+   const edge=pixels();assert(!edge.equals(initial));
+   for(let i=3;i<edge.length;i+=4)assert.equal(edge[i],initial[i]);
+   assert.equal(rgba(0,1)[3],1);assert.equal(rgba(1,1)[3],13);assert.equal(rgba(0,0)[3],0);
+   get("undo").click();assert(initial.equals(pixels()));
+   // Unlocked soft ink can add gradual alpha to clear pixels; partial soft
+   // erasure uses the same coverage, with undo preserving exact old pixels.
+   get("hardness").value="0";get("lock-alpha").checked=false;get("opacity").value="100";
+   paint("#88ccee",6,[[9.5,20.5],[15.5,20.5]]);
+   const added=pixels(),outer=rgba(12,22)[3];
+   assert.equal(rgba(12,20)[3],255);assert(outer>0&&outer<rgba(12,21)[3]);assert.equal(rgba(12,23)[3],0);
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(added.equals(pixels()));
+   get("eraser").click();get("size").value="10";get("opacity").value="50";stroke([[6.5,10.5],[17.5,10.5],[6.5,10.5]]);
+   assert([127,128].includes(rgba(12,10)[3]));assert(rgba(12,12)[3]>rgba(12,10)[3]&&rgba(12,12)[3]<255);assert.equal(rgba(12,15)[3],255);
+   get("undo").click();assert(added.equals(pixels()));
+   get("undo").click();assert(initial.equals(pixels()));
+   // A canceled soft stroke and changing settings midstroke must not mutate
+   // the old image. A concave lasso prevents feathering into the notch.
+   get("brush").click();pointer("pointerdown",7.5,10.5);pointer("pointermove",17.5,10.5);
+   assert(get("hardness").disabled);pointer("pointercancel",17.5,10.5);assert(initial.equals(pixels()));
+   get("lasso").click();stroke([[7,8],[12,8],[12,12],[17,12],[17,15],[7,15],[7,8]]);
+   get("hardness").value="35";get("opacity").value="70";get("lock-alpha").checked=true;
+   paint("#56698d",12,[[2.5,11.5],[22.5,11.5]]);
+   const final=pixels();assert(!final.equals(initial));
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const i=(y*w+x)*4;assert.equal(final[i+3],initial[i+3]);
+     if(!(x>=7&&x<17&&y>=8&&y<15&&(x<12||y>=12)))assert(initial.subarray(i,i+4).equals(final.subarray(i,i+4)));
+   }
+   // Draft reopen retains the edited native raster and resets selection.
+   await get("draft").click();await waitDownload();const draft=download.blob;download=null;
+   get("reopen").files=[draft];await get("reopen").emit("change");
+   assert.match(get("selection-status").textContent,/Selection off/);assert(final.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
-   for(const row of recipe){get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;if(row.kind==="paint")paint(row.color,row.size,row.points);
+   for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;if(row.kind==="paint")paint(row.color,row.size,row.points);
      else if(row.kind==="fill"){get("fill").click();get("color").value=row.color;get("tolerance").value=String(row.tolerance??0);pointer("pointerdown",...row.point);}
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
@@ -483,6 +540,29 @@ class ArtistPainterTests(unittest.TestCase):
         plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
         self.assertEqual(plan["changed_project_frames"],[7,8])
         self.assertFalse((self.root/"revision").exists())
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_soft_tip_max_coverage_guarded_project(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"soft")
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertNotEqual(candidate.tobytes(),current.tobytes())
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for y in range(24):
+                for x in range(24):
+                    if not (7<=x<17 and 8<=y<15 and (x<12 or y>=12)):
+                        self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())
         project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
         self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
         self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})

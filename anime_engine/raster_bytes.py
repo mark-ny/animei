@@ -24,16 +24,29 @@ def raster_chunks(image, mode):
         return
     rows = max(1, _STRIP_BYTES // (width * 4))
     if height <= rows:
-        yield (image if image.mode == mode else image.convert(mode)).tobytes()
+        yield _pack_rgba(image, mode)
         return
     for top in range(0, height, rows):
         strip = image.crop((0, top, width, min(height, top + rows)))
-        if mode != "RGBA":
-            strip = strip.convert(mode)
-        data = strip.tobytes()
+        data = _pack_rgba(strip, mode)
         del strip
         yield data
         del data
+
+
+def _pack_rgba(image, mode):
+    if mode == "RGBA":
+        return image.tobytes()
+    # The public raw encoder can pack RGBA directly into RGB24, including
+    # hidden RGB at alpha=0, without allocating a converted RGB raster.
+    # Some supported Pillow builds may not provide this specific packer.
+    # Fall back only to the established pixel-local conversion in that case.
+    try:
+        return image.tobytes("raw", "RGB")
+    except ValueError as exc:
+        if str(exc) != "No packer found from RGBA to RGB":
+            raise
+        return image.convert("RGB").tobytes()
 
 
 def update_rgba_digest(digest, image):

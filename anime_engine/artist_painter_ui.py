@@ -26,7 +26,7 @@ SCRIPT = r"""
  function note(message,error=false){el("status").textContent=message;el("status").dataset.error=String(error);}
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
-   for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance"])el(id).disabled=!ready||busy||!!stroke;
+   for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance","hardness"])el(id).disabled=!ready||busy||!!stroke;
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
    el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    el("download").disabled=!ready||busy||!!stroke||!changed;
@@ -158,13 +158,48 @@ SCRIPT = r"""
  // pointer sample. Render its union into an opaque temporary raster, then
  // composite at the chosen opacity against the pre-stroke image. Only the
  // changed bounding rectangle is restored/redrawn; the mask is released
- // on pointerup/cancel. Fully opaque strokes retain the original fast path.
+ // on pointerup/cancel. Unrestricted fully opaque hard strokes retain the
+ // original fast path.
+ // Soft tips use a pixel-centered distance field to a capsule segment,
+ // not repeated translucent Canvas stamping. The maximum coverage of each
+ // pixel is retained throughout one stroke, so retracing a constant-width
+ // path cannot deepen a soft fringe. Only the bounded segment rectangle is
+ // read/written; the default hard tip keeps the existing Canvas fast path.
+ function softSegment(a,b,rect){
+   let [x,y,right,bottom]=rect;
+   const gate=stroke.settings.selection;
+   if(gate){x=Math.max(x,gate[0]);y=Math.max(y,gate[1]);right=Math.min(right,gate[2]);bottom=Math.min(bottom,gate[3]);}
+   const width=right-x,height=bottom-y;
+   if(width<=0||height<=0)return null;
+   const radius=Math.max(.5,stroke.settings.size*(a.pressure+b.pressure)/4);
+   const inner=radius*stroke.settings.hardness/100;
+   const dx=b.x-a.x,dy=b.y-a.y,length2=dx*dx+dy*dy;
+   const rgb=hexRGB(stroke.settings.color);
+   const coverage=stroke.maskCtx.getImageData(x,y,width,height),data=coverage.data;
+   let changed=false,l=right,t=bottom,r=x,bottomChanged=y;
+   for(let yy=0,i=0;yy<height;yy++)for(let xx=0;xx<width;xx++,i+=4){
+     if(data[i+3]===255||gate?.mask&&!gate.mask[(y+yy)*w+x+xx])continue;
+     const px=x+xx+.5-a.x,py=y+yy+.5-a.y;
+     const u=length2?Math.max(0,Math.min(1,(px*dx+py*dy)/length2)):0;
+     const qx=px-u*dx,qy=py-u*dy,d2=qx*qx+qy*qy;
+     if(d2>=radius*radius)continue;
+     const f=d2<=inner*inner?1:(radius-Math.sqrt(d2))/(radius-inner);
+     const alpha=Math.round(255*f*f*(3-2*f));
+     if(alpha<=data[i+3])continue;
+     data[i]=rgb[0];data[i+1]=rgb[1];data[i+2]=rgb[2];data[i+3]=alpha;
+     changed=true;l=Math.min(l,x+xx);t=Math.min(t,y+yy);r=Math.max(r,x+xx+1);bottomChanged=Math.max(bottomChanged,y+yy+1);
+   }
+   if(!changed)return null;
+   stroke.maskCtx.putImageData(coverage,x,y,l-x,t-y,r-l,bottomChanged-t);
+   return [l,t,r,bottomChanged];
+ }
  function segment(a,b){
    if(!stroke.mask){line(a,b,stroke.settings);return;}
-   line(a,b,stroke.settings,stroke.maskCtx,true);
    const margin=Math.ceil(stroke.settings.size/2)+3;
-   const rect=[Math.max(0,Math.floor(Math.min(a.x,b.x)-margin)),Math.max(0,Math.floor(Math.min(a.y,b.y)-margin)),
+   let rect=[Math.max(0,Math.floor(Math.min(a.x,b.x)-margin)),Math.max(0,Math.floor(Math.min(a.y,b.y)-margin)),
      Math.min(w,Math.ceil(Math.max(a.x,b.x)+margin)),Math.min(h,Math.ceil(Math.max(a.y,b.y)+margin))];
+   if(stroke.settings.hardness<100){rect=softSegment(a,b,rect);if(!rect)return;}
+   else line(a,b,stroke.settings,stroke.maskCtx,true);
    if(stroke.dirty){const d=stroke.dirty;d[0]=Math.min(d[0],rect[0]);d[1]=Math.min(d[1],rect[1]);d[2]=Math.max(d[2],rect[2]);d[3]=Math.max(d[3],rect[3]);}
    else stroke.dirty=rect;
  }
@@ -280,8 +315,9 @@ SCRIPT = r"""
    if(mode==="fill"){fillRegion(p,color,opacity);return;}
    const lockAlpha=el("lock-alpha").checked;
    if(lockAlpha&&mode==="eraser"){note("Silhouette lock protects alpha. Turn it off to erase artwork.",true);return;}
-   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection}};
-   if(opacity<1||lockAlpha||selection){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
+   const rawHardness=Number(el("hardness").value),hardness=Number.isFinite(rawHardness)?Math.max(0,Math.min(100,rawHardness)):100;
+   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness}};
+   if(opacity<1||lockAlpha||selection||hardness<100){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
    art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();toggle();
  }
  function move(e){
@@ -314,10 +350,11 @@ SCRIPT = r"""
      selectionGuides();if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);toggle();return;
    }
    if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)segment(stroke.last,p);compositeStroke();}
-   const old=stroke.old,noIntersection=stroke.settings.selection&&!stroke.didComposite;stroke=null;
+   const old=stroke.old,selected=!!stroke.settings.selection;
+   const noCoverage=(selected||stroke.settings.hardness<100)&&!stroke.didComposite;stroke=null;
    if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
    if(cancel){put(old);note("Canceled unfinished stroke.");}
-   else if(noIntersection){note("Stroke did not intersect the selection; artwork unchanged.");}
+   else if(noCoverage){note(selected?"Stroke did not intersect the selection; artwork unchanged.":"Soft tip covered no native pixel; artwork unchanged.");}
    else{remember(old);note("Stroke drawn on candidate artwork.");}
    toggle();
  }
@@ -447,7 +484,7 @@ SCRIPT = r"""
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
- for(const k of ["size","opacity","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="opacity"?"%":" / 64"));
+ for(const k of ["size","opacity","hardness","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="tolerance"?" / 64":"%"));
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
  art.addEventListener("pointerup",e=>end(e));art.addEventListener("pointercancel",e=>end(e,true));art.addEventListener("lostpointercapture",e=>end(e,true));
  el("clear-selection").addEventListener("click",clearSelection);
@@ -483,6 +520,8 @@ BODY = """
 <aside class="panel"><h2>Brush &amp; guides</h2>
 <label class="field">Width <span id="size-label">8 px</span><input id="size" type="range" min="1" max="96" value="8"></label>
 <label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>
+<label class="field">Tip hardness <span id="hardness-label">100%</span><input id="hardness" type="range" min="0" max="100" value="100"></label>
+<small>Lower hardness for soft, graduated light and shadow. 100% keeps crisp ink. Brush and eraser use the same tip; region fill does not.</small>
 <p><label><input id="lock-alpha" type="checkbox"> Lock silhouette (recolor visible ink only)</label></p>
 <label class="field">Region fill tolerance <span id="tolerance-label">0 / 64</span><input id="tolerance" type="range" min="0" max="64" value="0"></label>
 <small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle or trace a closed freehand lasso, then choose brush, eraser or fill to work only inside its hard pixel boundary. A lasso closes on release and retains the previous selection if the contour is empty or exceeds 512 points. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>

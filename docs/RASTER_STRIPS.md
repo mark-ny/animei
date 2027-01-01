@@ -10,11 +10,20 @@ frame's raw bytes.
 For actual RGBA rasters, `raster_chunks` now yields full-width sequential
 bands, sized against a 512 KiB four-byte-per-pixel target. The final band
 may have fewer rows; a one-row minimum handles wide input. This uses
-ordinary Pillow crop/convert/tobytes without private raster APIs. Each
+ordinary public Pillow crop/tobytes without private raster APIs. Each
 band contains the original pixel bytes, including hidden RGB under
 zero alpha. RGBA identity and conversion to packed RGB (dropping alpha,
-not flattening or premultiplying) are both pixel-local. Small images
-and non-RGBA conversions retain their established whole-image path.
+not flattening or premultiplying) are both pixel-local. Small images remain
+a single bounded chunk; non-RGBA conversions retain their established
+whole-image path.
+
+RGB24 packing now uses the public `Image.tobytes("raw", "RGB")` packer
+directly on each RGBA band, eliminating the intermediate converted RGB
+raster. Supported builds that lack the packer fall back to the previous
+per-band conversion; other encoder failures are propagated. The 512 KiB
+strip budget, raw RGB24 byte order, RGBA digest path, hidden RGB and encoder
+deadlines are unchanged. This is an optimization of one transport step,
+not of scene composition, PNG decoding or the codec itself.
 
 - Cache receipt, PNG sequence and profiling hashes update one digest
   in the original top-to-bottom, left-to-right order. Exact digests,
@@ -42,7 +51,7 @@ hidden RGB, partial writes, producer failure and non-RGBA compatibility.
 The established stall, rendering, checkpoint-job, batch, delivery and
 PNG-sequence tests continue to exercise real encoded output.
 
-Use separate original source/caches for unchanged v0.52 versus this
+Use separate original source/caches for the chosen baseline versus this
 source (cache engine fingerprints differ). On each checkout, generate
 the original nonmusical geometry fixture and run:
 
