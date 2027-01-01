@@ -10,7 +10,8 @@ from PIL import Image
 
 from anime_engine.png_sequence import _decoded_png
 from anime_engine.rendering import PatchCache
-from anime_engine.lossless_master import _raster
+from anime_engine.lossless_master import _raster, _raster_digest
+import io
 
 
 class AlphaScanTests(unittest.TestCase):
@@ -102,12 +103,16 @@ class AlphaScanTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "nonopaque"):
                 _raster(Project(), 0, "rgb", None)
             actual, row = _raster(Project(), 0, "rgba", None)
-            self.assertEqual(actual, expected)
-            self.assertEqual(row["sha256"], sha256(expected).hexdigest())
+            sink=io.BytesIO()
+            self.assertEqual(_raster_digest(actual,"rgba",sink), sha256(expected).hexdigest())
+            self.assertEqual(sink.getvalue(),expected)
             self.assertEqual(row["alpha_extrema"], [0, 255])
             image.putpixel((7, 6), (200, 11, 55, 255))
             rgb, row = _raster(Project(), 0, "rgb", None)
-            self.assertEqual(rgb, image.convert("RGB").tobytes())
+            sink=io.BytesIO()
+            expected_rgb=image.convert("RGB").tobytes()
+            self.assertEqual(_raster_digest(rgb,"rgb",sink),sha256(expected_rgb).hexdigest())
+            self.assertEqual(sink.getvalue(),expected_rgb)
             self.assertEqual(row["alpha_extrema"], [255, 255])
 
 

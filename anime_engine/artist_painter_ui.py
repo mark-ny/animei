@@ -31,8 +31,9 @@ SCRIPT = r"""
    el("glaze").disabled=!tonalReady;
    el("ink-reserve").disabled=!tonalReady;
    el("ink-cutoff").disabled=!tonalReady||!el("ink-reserve").checked;
+   el("material-tolerance").disabled=!ready||busy||!!stroke||mode!=="material";
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
-   el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
+   el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.material?"Material · "+selection.material+" ±"+selection.tolerance+" · "+selection.count+" native pixels editable · outside protected":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    el("download").disabled=!ready||busy||!!stroke||!changed;
    el("draft").disabled=!ready||busy||!!stroke||!changed;el("reopen").disabled=!ready||busy||!!stroke;
    el("history").textContent="Undo "+undo.length+" / "+limit+" · Redo "+redo.length;
@@ -74,6 +75,8 @@ SCRIPT = r"""
    }
    if(stroke?.lasso){
      polygonGuide(stroke.points,false);
+   }else if(selection?.material){
+     materialGuide(selection);
    }else if(selection?.mask){
      polygonGuide(selection.points,true);
    }else if(selection){
@@ -83,6 +86,21 @@ SCRIPT = r"""
      pc.strokeStyle="#141b25";pc.lineWidth=3;pc.strokeRect(x,y,r-x,b-y);
      pc.strokeStyle="#ffdd5d";pc.lineWidth=1;pc.strokeRect(x,y,r-x,b-y);
    }
+ }
+ // Display-only contour of the frozen material mask. Draw only in its
+ // integer bounding box; an edge is an editable pixel adjacent to a
+ // noneditable pixel or native boundary. One temporary RGBA box is reused
+ // by the already allocated onion scratch canvas, never the artwork.
+ function materialGuide(gate){
+   const [l,t,r,b]=gate,ww=r-l,hh=b-t,m=gate.mask;
+   const im=tc.createImageData(ww,hh),a=im.data;
+   for(let y=t,q=0;y<b;y++)for(let x=l;x<r;x++,q+=4){
+     const i=y*w+x;if(!m[i])continue;
+     if(x===0||x===w-1||y===0||y===h-1||!m[i-1]||!m[i+1]||!m[i-w]||!m[i+w]){
+       a[q]=255;a[q+1]=221;a[q+2]=93;a[q+3]=245;
+     }
+   }
+   tc.putImageData(im,l,t);pc.drawImage(tmp,l,t,ww,hh,l,t,ww,hh);
  }
  function polygonGuide(points,closed){
    if(!points.length)return;
@@ -124,6 +142,36 @@ SCRIPT = r"""
    if(!count)return null;
    const bounds=[l,t,r,b];bounds.mask=mask;bounds.points=points;bounds.count=count;
    return bounds;
+ }
+ // One click samples actual displayed native RGB, not overlay colors.
+ // Matching visible pixels can be disconnected. The previous hard gate
+ // (rectangle, lasso or material) intersects the new mask, rather than
+ // being silently broadened. A transparent/outside pick retains it.
+ // Store one byte per pixel and only the tight bounding box; the mask does
+ // not drift with subsequent brush/fill edits.
+ function selectMaterial(p){
+   const sx=Math.floor(p.x),sy=Math.floor(p.y);
+   if(!contains(sx,sy)){note("Choose a visible material pixel inside the selection.",true);return;}
+   const old=selection,[l,t,r,b]=old||[0,0,w,h],ww=r-l,hh=b-t;
+   const data=ctx.getImageData(l,t,ww,hh).data;
+   const q=((sy-t)*ww+sx-l)*4;
+   if(!data[q+3]){note("Choose a visible material pixel; transparent background is excluded.",true);return;}
+   const rgb=[data[q],data[q+1],data[q+2]];
+   const tol=Math.max(0,Math.min(64,Math.round(Number(el("material-tolerance").value)||0)));
+   const mask=new Uint8Array(w*h);
+   let count=0,x0=r,y0=b,x1=l,y1=t;
+   for(let y=t,i=0;y<b;y++)for(let x=l;x<r;x++,i+=4){
+     const k=y*w+x;
+     if((old?.mask&&!old.mask[k])||!data[i+3]||
+       Math.max(Math.abs(data[i]-rgb[0]),Math.abs(data[i+1]-rgb[1]),Math.abs(data[i+2]-rgb[2]))>tol)continue;
+     mask[k]=1;count++;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);
+   }
+   // The sampled visible selected pixel itself must match.
+   if(!count){note("No matching visible pixels; retained previous selection.",true);return;}
+   const bounds=[x0,y0,x1,y1];bounds.mask=mask;bounds.count=count;
+   bounds.material="#"+rgb.map(v=>v.toString(16).padStart(2,"0")).join("");bounds.tolerance=tol;
+   selection=bounds;selectionGuides();toggle();
+   note("Material selection includes "+count+" similar visible native pixels"+(old?" inside the previous boundary":"")+". Choose a paint tool; the mask stays fixed.");
  }
  function addLassoPoint(p,endpoint=false){
    if(stroke.tooLong)return;
@@ -216,8 +264,8 @@ SCRIPT = r"""
    if(stroke.settings.selection){const [l,t,r,b]=stroke.settings.selection;x=Math.max(x,l);y=Math.max(y,t);right=Math.min(right,r);bottom=Math.min(bottom,b);}
    const width=right-x,height=bottom-y;
    if(width<=0||height<=0)return;
-   // Mask out hard lasso exclusions before compositing. The cumulative
-   // stroke mask may collect new samples outside the lasso, but no excluded
+   // Mask out hard lasso/material exclusions before compositing. The cumulative
+   // stroke mask may collect new samples outside the selected mask, but no excluded
    // coverage is ever applied. Zeroing these pixels is safe because the
    // selection is immutable for the whole stroke.
    if(stroke.settings.selection?.mask){
@@ -295,7 +343,7 @@ SCRIPT = r"""
    const target=glaze==="multiply"?base*tint/255:glaze==="screen"?255-(255-base)*(255-tint)/255:tint;
    return Math.round(base+(target-base)*amount);
  }
- function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee","lasso"])el(k).setAttribute("aria-pressed",String(k===mode));toggle();}
+ function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee","lasso","material"])el(k).setAttribute("aria-pressed",String(k===mode));toggle();}
  // Four-connected region fill follows source color, not already-modified
  // values. A bounded queue visits each native pixel at most once: no stack
  // recursion and no allocations proportional to an untrusted input size.
@@ -345,6 +393,7 @@ SCRIPT = r"""
      stroke={id:e.pointerId,lasso:true,points:[p],oldSelection:selection,tooLong:false};
      art.setPointerCapture(e.pointerId);selectionGuides();toggle();return;
    }
+   if(mode==="material"){selectMaterial(p);return;}
    if(mode==="pick"){
      const rgba=ctx.getImageData(Math.floor(p.x),Math.floor(p.y),1,1).data;
      if(rgba[3]===0){note("Color picker samples editable artwork only, not onion guides.",true);return;}
@@ -527,12 +576,13 @@ SCRIPT = r"""
  el("identity").textContent="Prepared handoff "+d.handoff_sha256+" · candidate "+d.entry.candidate;
  for(const pin of d.pins){const li=document.createElement("li");li.textContent=pin.id+" · "+pin.point.join(", ");el("pin-list").append(li);}
  if(typeof d.context==="string"&&d.context.startsWith("data:image/png;base64,"))el("context").src=d.context;
- for(const k of ["brush","eraser","fill","pick","marquee","lasso"])el(k).addEventListener("click",()=>select(k));
+ for(const k of ["brush","eraser","fill","pick","marquee","lasso","material"])el(k).addEventListener("click",()=>select(k));
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
  el("lock-alpha").addEventListener("change",toggle);
  el("ink-reserve").addEventListener("change",toggle);
  el("ink-cutoff").addEventListener("input",()=>el("ink-cutoff-label").textContent=el("ink-cutoff").value+" / 255");
+ el("material-tolerance").addEventListener("input",()=>el("material-tolerance-label").textContent=el("material-tolerance").value+" / 64");
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
  for(const k of ["size","opacity","hardness","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="tolerance"?" / 64":"%"));
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
@@ -543,7 +593,7 @@ SCRIPT = r"""
    if(["INPUT","TEXTAREA","SELECT"].includes(e.target?.tagName))return;
    const key=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&key==="z"){e.preventDefault();e.shiftKey?redoStep():undoStep();}
    else if((e.ctrlKey||e.metaKey)&&key==="y"){e.preventDefault();redoStep();}
-   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m","l"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee",l:"lasso"}[key]);
+   else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m","l","c"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee",l:"lasso",c:"material"}[key]);
    else if(key==="escape")clearSelection();
  });
  toggle();
@@ -558,7 +608,7 @@ SCRIPT = r"""
 BODY = """
 <header><div class="badge">Animei / artist painter</div><h1 id="title">Registered cel</h1><p id="summary"></p><small id="identity" class="meta"></small></header>
 <main class="grid"><section class="panel"><div class="toolbar" aria-label="Paint tools">
-<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button><button id="marquee" aria-pressed="false">Select rectangle · M</button><button id="lasso" aria-pressed="false">Freehand lasso · L</button><button id="clear-selection" disabled>Clear selection</button>
+<button id="brush" aria-pressed="true">Brush · B</button><button id="eraser" aria-pressed="false">Eraser · E</button><button id="fill" aria-pressed="false">Region fill · F</button><button id="pick" aria-pressed="false">Pick color · I</button><button id="marquee" aria-pressed="false">Select rectangle · M</button><button id="lasso" aria-pressed="false">Freehand lasso · L</button><button id="material" aria-pressed="false">Sample material · C</button><button id="clear-selection" disabled>Clear selection</button>
 <label>Ink <input id="color" type="color" value="#263847"></label>
 <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
 <label>Zoom <select id="zoom"><option value="">Fit</option><option value="z150">150%</option><option value="z200">200%</option><option value="z300">300%</option></select></label></div>
@@ -580,6 +630,8 @@ BODY = """
 <small>Optional value protection for locked brush and region fill: colors at or below the cutoff stay untouched; the next 32 values receive a smooth partial glaze. Choose the cutoff to suit the cel. It preserves dark fills too, not just lines. For intentional ink recoloring, turn it off. The setting is inactive for unlocked brush or eraser.</small>
 <label class="field">Region fill tolerance <span id="tolerance-label">0 / 64</span><input id="tolerance" type="range" min="0" max="64" value="0"></label>
 <small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle or trace a closed freehand lasso, then choose brush, eraser or fill to work only inside its hard pixel boundary. A lasso closes on release and retains the previous selection if the contour is empty or exceeds 512 points. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>
+<label class="field">Material RGB tolerance <span id="material-tolerance-label">12 / 64</span><input id="material-tolerance" type="range" min="0" max="64" value="12" disabled></label>
+<small>Choose Sample material, set tolerance, and click the visible color you want to isolate. All similar visible pixels are selected, including separate shapes, but only within any existing selection. The gold contour is a guide, not artwork. Switch to brush, fill or eraser after sampling. The mask is frozen until you change/clear the selection; a new tolerance applies on your next sample.</small>
 <p><label><input id="pressure" type="checkbox" checked> Pen pressure when available</label></p>
 <p><label><input id="previous" type="checkbox" checked> Previous onion (blue)</label></p>
 <p><label><input id="following" type="checkbox" checked> Following onion (pink)</label></p>

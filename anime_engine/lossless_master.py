@@ -20,6 +20,7 @@ from .audio_review import _master_window
 from .core import fail,integer
 from .project_bundle import _open_contained,_fdstamp,_transfer,_target,_rename_noreplace
 from .project_history import _canonical,_digest,MAX_RECORD_BYTES
+from .raster_bytes import raster_chunks
 from .rendering import _write_all,probe,_stream_times,make_cache
 from .shot_replace import _project_snapshot,_read,_transfer_files
 
@@ -31,6 +32,7 @@ MAX_SECONDS=15
 MAX_PIXELS=64_000_000
 MAX_MOVIE_BYTES=256*1024*1024
 IO_TIMEOUT=60
+DECODE_CHUNK=1024*1024
 
 
 def _range(project,start,end,pixel_format):
@@ -78,8 +80,24 @@ def _raster(project,frame,pixel_format,cache):
     extrema=list(image.getchannel("A").getextrema())
     if pixel_format=='rgb' and extrema!=[255,255]:
         fail('RGB master refuses nonopaque source; use explicit rgba to preserve authored alpha')
-    data=image.tobytes() if pixel_format=='rgba' else image.convert('RGB').tobytes()
-    return data,{'project_frame':frame,'sha256':hashlib.sha256(data).hexdigest(),'alpha_extrema':extrema}
+    return image,{'project_frame':frame,'alpha_extrema':extrema}
+
+
+def _raster_digest(image,pixel_format,stream=None):
+    # Same packed source bytes for encoding and verification; pack only a
+    # bounded row band at a time. The full evaluated native Image still
+    # exists. One caller-level future/deadline owns a complete frame.
+    mode='RGBA' if pixel_format=='rgba' else 'RGB'
+    digest=hashlib.sha256()
+    total=0
+    for data in raster_chunks(image,mode):
+        digest.update(data)
+        if stream is not None:_write_all(stream,data)
+        total+=len(data)
+        del data
+    if total!=image.width*image.height*len(mode):
+        fail('lossless raster transport byte count mismatch')
+    return digest.hexdigest()
 
 
 def _codec_args(project,pixel_format,audio,movie):
@@ -105,10 +123,10 @@ def _encode(project,start,end,pixel_format,audio,movie,cache_mib):
             pool=ThreadPoolExecutor(max_workers=1)
             try:
                 for frame in range(start,end):
-                    data,row=_raster(project,frame,pixel_format,cache)
+                    image,row=_raster(project,frame,pixel_format,cache)
+                    row['sha256']=pool.submit(_raster_digest,image,pixel_format,proc.stdin).result(timeout=IO_TIMEOUT)
+                    del image
                     records.append(row)
-                    pool.submit(_write_all,proc.stdin,data).result(timeout=IO_TIMEOUT)
-                    del data
                 proc.stdin.close()
                 if proc.wait(timeout=IO_TIMEOUT)!=0:fail('lossless MOV encoder failed or hit output cap')
             except (BrokenPipeError,ValueError,subprocess.SubprocessError,TimeoutError) as exc:
@@ -135,6 +153,22 @@ def _read_exact(stream,count):
     return result
 
 
+def _hash_exact(stream,count,aggregate=None):
+    """Hash up to one declared frame in bounded reads, without buffering it."""
+    digest=hashlib.sha256()
+    read_count=0
+    while read_count<count:
+        requested=min(DECODE_CHUNK,count-read_count)
+        data=stream.read(requested)
+        if not data:break
+        if len(data)>requested:fail('decoded stream exceeded requested byte count')
+        digest.update(data)
+        if aggregate is not None:aggregate.update(data)
+        read_count+=len(data)
+        del data
+    return read_count,digest.hexdigest()
+
+
 def _decode_pixels(movie,records,size,pixel_format):
     args=_decode_args(movie)+['-map','0:v:0','-vsync','0','-c:v','rawvideo','-threads','1',
                               '-pix_fmt','rgba' if pixel_format=='rgba' else 'rgb24','-f','rawvideo','-']
@@ -144,10 +178,9 @@ def _decode_pixels(movie,records,size,pixel_format):
             pool=ThreadPoolExecutor(max_workers=1)
             try:
                 for row in records:
-                    data=pool.submit(_read_exact,proc.stdout,n).result(timeout=IO_TIMEOUT)
-                    if len(data)!=n or hashlib.sha256(data).hexdigest()!=row['sha256']:
+                    count,decoded=pool.submit(_hash_exact,proc.stdout,n).result(timeout=IO_TIMEOUT)
+                    if count!=n or decoded!=row['sha256']:
                         fail('decoded lossless MOV pixel bytes differ from actual source')
-                    del data
                 if pool.submit(proc.stdout.read,1).result(timeout=IO_TIMEOUT) or proc.wait(timeout=IO_TIMEOUT)!=0:
                     fail('decoded lossless MOV has extra frames or decoder error')
             finally:
@@ -300,7 +333,8 @@ def verify(source,directory,*,cache_mib=0):
         _,audio=_audio(project,start,end,work)
         records=[];cache=make_cache(cache_mib)
         for frame in range(start,end):
-            data,row=_raster(project,frame,pixel,cache);records.append(row);del data
+            image,row=_raster(project,frame,pixel,cache)
+            row['sha256']=_raster_digest(image,pixel);records.append(row);del image
         decoded=_verify(private_movie,project,start,end,pixel,records,audio)
         result=_report(src,files,project,start,end,pixel,records,audio,decoded,meta)
         if result!=stored:fail('lossless master actual pixels, audio or clock differ from recorded report')

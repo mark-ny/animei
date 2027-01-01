@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.56.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.57.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.57: Skylatch full-body acting, material selection, and bounded lossless transport
+
+- Skylatch is an original five-second native-HD full-body leap study with anticipation, separated airborne lead/trailing silhouettes, grounded landing compression and recovery. Edit registered cel artwork and camera individually; see `docs/SKYLATCH.md`. It is stylized limited animation, not automated studio-quality drawing.
+- The registered cel painter supports selecting multiple disconnected similar-color material areas from the actual native source cel, optionally intersecting existing selections, for guarded localized color and lighting edits. See `docs/ARTIST_PAINTER.md`. Actual Chromium mouse workflows passed on desktop and narrow viewport; physical stylus/touch is unverified.
+- Bounded strips carry RGB/RGBA lossless export bytes and independently decoded frame hashes without changing verified encoded/decoded media. See `docs/LOSSLESS_TRANSPORT.md`. Native test outputs matched the previous version exactly; memory improvements vary by workload and RGB export RSS was slightly higher in the tested example.
 
 ## Version 0.56: Paperlight acting, ink-preserving glazing, and consistent PNG receipts
 

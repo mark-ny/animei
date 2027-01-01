@@ -6,6 +6,7 @@ encoding with a small DOM adapter, not actual browser layout or input devices.
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -492,6 +493,74 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    assert.equal(rgba(11,10)[3],0);get("undo").click();assert(filled.equals(pixels()));
    await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");assert(filled.equals(pixels()));
+ }else if(mode==="material"){
+   const contains=(x,y)=>(x>=5&&x<19&&y>=6&&y<12)||(x>=14&&x<19&&y>=12&&y<15);
+   const rgb=[165,102,68],match=(x,y)=>{const q=(y*w+x)*4;
+     return contains(x,y)&&initial[q+3]>0&&rgb.every((v,k)=>Math.abs(initial[q+k]-v)<=4);};
+   const count=Array.from({length:w*h},(_,i)=>match(i%w,Math.floor(i/w))).filter(Boolean).length;
+   get("pin-guides").checked=false;get("pin-guides").emit("change");
+   assert(pinctx.getImageData(0,0,w,h).data.every(v=>v===0));
+   assert(get("material-tolerance").disabled);
+   get("material").click();assert(!get("material-tolerance").disabled);
+   get("material-tolerance").value="0";get("material-tolerance").emit("input");
+   assert.equal(get("material-tolerance-label").textContent,"0 / 64");
+   pointer("pointerdown",7.5,8.5);assert.match(get("selection-status").textContent,/Material · #a56644 ±0/);
+   const firstStatus=get("selection-status").textContent;
+   assert(initial.equals(pixels())&&get("undo").disabled&&get("download").disabled);
+   assert(pinctx.getImageData(0,0,w,h).data.some(v=>v>0),"material contour absent");
+   pointer("pointerdown",23.5,23.5);assert.equal(get("selection-status").textContent,firstStatus);
+   assert.match(get("status").textContent,/inside the selection/);
+   get("clear-selection").click();assert(pinctx.getImageData(0,0,w,h).data.every(v=>v===0));pointer("pointerdown",23.5,23.5);
+   assert.match(get("status").textContent,/transparent background/);
+   assert.match(get("selection-status").textContent,/Selection off/);
+   // A concave lasso confines the sampled RGB mask even where the same
+   // source material continues outside it. Geometry, overlay, and color
+   // sampling alone never modify the native artwork or history.
+   get("lasso").click();stroke([[5,6],[19,6],[19,15],[14,15],[14,12],[5,12],[5,6]]);
+   get("material").click();get("material-tolerance").value="4";
+   pointer("pointerdown",7.5,8.5);
+   assert.equal(get("selection-status").textContent,"Material · #a56644 ±4 · "+count+" native pixels editable · outside protected");
+   assert(pinctx.getImageData(0,0,w,h).data.some(v=>v>0));assert(initial.equals(pixels())&&get("undo").disabled);
+   get("lock-alpha").checked=true;get("opacity").value="100";get("brush").click();
+   assert(get("material-tolerance").disabled);
+   paint("#4488cc",14,[[2.5,10.5],[21.5,10.5]]);
+   const brushed=pixels();
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const p=(y*w+x)*4;assert.equal(brushed[p+3],initial[p+3]);
+     if(!match(x,y))assert.deepEqual(brushed.subarray(p,p+4),initial.subarray(p,p+4));
+   }
+   assert.deepEqual(rgba(7,8),[68,136,204,255]);
+   assert.deepEqual(rgba(14,8),[68,136,204,255]); // disconnected material
+   assert.deepEqual(rgba(8,8),[68,136,204,255]); // close variant
+   assert.deepEqual(rgba(11,8),[40,50,60,255]); // material boundary
+   assert.deepEqual(rgba(3,8),rgb.concat(255)); // same color outside lasso
+   // Frozen mask survives color change and disabled tolerance adjustment:
+   // second different color does not select the formerly neighboring ink.
+   get("material-tolerance").value="64";
+   paint("#99bbdd",14,[[2.5,10.5],[21.5,10.5]]);
+   const second=pixels();
+   assert.deepEqual(rgba(7,8),[153,187,221,255]);
+   assert.deepEqual(rgba(11,8),[40,50,60,255]);
+   get("undo").click();assert(brushed.equals(pixels()));get("undo").click();assert(initial.equals(pixels()));
+   get("redo").click();assert(brushed.equals(pixels()));get("undo").click();assert(initial.equals(pixels()));
+   // Region fill within the sampled gate still obeys connected traversal.
+   // A dark wall splits the selected material: only left segment fills.
+   get("fill").click();get("tolerance").value="64";get("color").value="#679acd";
+   pointer("pointerdown",7.5,8.5);const filled=pixels();
+   assert.deepEqual(rgba(7,8),[103,154,205,255]);assert.deepEqual(rgba(14,8),rgb.concat(255));
+   get("undo").click();assert(initial.equals(pixels()));
+   // Unlocked eraser uses the same frozen material gate.
+   get("lock-alpha").checked=false;get("eraser").click();get("size").value="8";stroke([[5.5,8.5],[18.5,8.5]]);
+   const erased=pixels();assert.equal(rgba(7,8)[3],0);assert.equal(rgba(14,8)[3],0);
+   assert.deepEqual(rgba(11,8),[40,50,60,255]);assert.deepEqual(rgba(3,8),rgb.concat(255));
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(!match(x,y)){
+     const p=(y*w+x)*4;assert.deepEqual(erased.subarray(p,p+4),initial.subarray(p,p+4));}
+   get("undo").click();assert(initial.equals(pixels()));
+   get("lock-alpha").checked=true;paint("#4488cc",14,[[2.5,10.5],[21.5,10.5]]);
+   assert(brushed.equals(pixels()));
+   await get("draft").click();await waitDownload();const draft=download.blob;download=null;
+   get("reopen").files=[draft];await get("reopen").emit("change");assert.match(get("selection-status").textContent,/Selection off/);
+   assert(brushed.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
    for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";get("ink-reserve").checked=row.inkCutoff!=null;get("ink-cutoff").value=String(row.inkCutoff??80);if(row.kind==="paint")paint(row.color,row.size,row.points);
@@ -500,6 +569,7 @@ function paint(color,width,points){get("brush").click();get("color").value=color
      else if(row.kind==="seed")get("seed-"+row.role).click();
      else if(row.kind==="select"){get("marquee").click();stroke(row.points);}
      else if(row.kind==="lasso"){get("lasso").click();stroke(row.points);}
+     else if(row.kind==="material"){get("material").click();get("material-tolerance").value=String(row.tolerance??12);pointer("pointerdown",...row.point);}
      else if(row.kind==="clear")get("clear-selection").click();
      else throw Error("unknown trusted test recipe");}
  }else throw Error("bad test mode");
@@ -534,6 +604,128 @@ def native_handler(html, out, mode="small", recipe=None):
     subprocess.run([node, "-e", HARNESS, str(html), str(out), mode, str(recipe or ""),
                     hashlib.sha256(SCRIPT.encode()).hexdigest()], check=True, timeout=60)
 
+
+
+def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=None):
+    """Exercise the generated offline document in actual local Chromium.
+
+    An explicit test-only executable is required; no browser installation,
+    remote site, credentials, or system browser session is accessed.
+    """
+    try:
+        from playwright.sync_api import sync_playwright, expect
+    except ImportError as exc:
+        raise unittest.SkipTest("optional Python Playwright unavailable") from exc
+    html,out=Path(html).resolve(),Path(out).resolve()
+    if inspect is not None:
+        inspect=Path(inspect);inspect.mkdir()
+    rows=json.loads(Path(recipe).read_text()) if isinstance(recipe,(str,Path)) else recipe
+    with sync_playwright() as playwright:
+        browser=playwright.chromium.launch(executable_path=str(binary),headless=True,
+            args=["--no-sandbox","--disable-dev-shm-usage"])
+        try:
+            context=browser.new_context(accept_downloads=True,viewport={"width":viewport[0],"height":viewport[1]})
+            page=context.new_page(); errors=[];external=[]
+            page.on("pageerror",lambda exc:errors.append(str(exc)))
+            def request(route):
+                if route.request.url.startswith(("file:","data:","blob:")):route.continue_()
+                else:external.append(route.request.url);route.abort()
+            context.route("**/*",request)
+            page.goto(html.as_uri());expect(page.locator("#status")).to_have_text(re.compile(r"^Ready\."),timeout=20000)
+            art=page.locator("#art");status=page.locator("#status")
+            assert not page.locator("#download").is_enabled()
+            assert not page.locator("#undo").is_enabled()
+            # Actual displayed Canvas bytes are distinct from straight source
+            # RGBA at some antialiased edges. Record them for exact native
+            # material-mask reconstruction during the proof.
+            def displayed():
+                encoded=art.evaluate("""canvas=>{const a=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+                    let s='';for(let i=0;i<a.length;i+=32768)s+=String.fromCharCode(...a.subarray(i,i+32768));return btoa(s);}""")
+                return base64.b64decode(encoded)
+            initial=displayed()
+            if inspect is not None:(inspect/"display-before.rgba").write_bytes(initial)
+            def control(id,value):
+                locator=page.locator("#"+id)
+                # Actual browser DOM and input/change handlers, not a mocked
+                # raster. The recipe invokes its numeric controls directly;
+                # clicks and strokes use real pointer coordinates.
+                locator.evaluate("(input,v)=>{if(input.type==='checkbox')input.checked=v;else input.value=String(v);input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));}",value)
+            def click(id):
+                page.locator("#"+id).click()
+            def coords(points):
+                scroll=page.locator(".stage-scroll");scroll.scroll_into_view_if_needed()
+                # Fit-width on a tall or narrow cel may require local scroll.
+                result=art.evaluate("""(canvas,points)=>{
+                  const s=canvas.closest('.stage-scroll'),a=canvas.getBoundingClientRect(),r=s.getBoundingClientRect();
+                  const mean=points.reduce((acc,p)=>[acc[0]+p[0]/points.length,acc[1]+p[1]/points.length],[0,0]);
+                  s.scrollLeft+=a.left+mean[0]*a.width/canvas.width-(r.left+r.width/2);
+                  s.scrollTop+=a.top+mean[1]*a.height/canvas.height-(r.top+r.height/2);
+                  const b=canvas.getBoundingClientRect(),c=s.getBoundingClientRect();
+                  return points.map(p=>{const x=b.left+p[0]*b.width/canvas.width,y=b.top+p[1]*b.height/canvas.height;
+                    if(x<=c.left||x>=c.right||y<=c.top||y>=c.bottom||x<0||y<0||x>=innerWidth||y>=innerHeight)throw Error('Recipe stroke outside visible canvas; use a smaller fit or shorter path');
+                    return [x,y];});
+                }""",points)
+                return result
+            def stroke(points):
+                c=coords(points);page.mouse.move(*c[0]);page.mouse.down()
+                for pt in c[1:]:page.mouse.move(*pt)
+                page.mouse.up()
+            selections=[];geometric=[]
+            # For the independent actual pixel checks and visual inspection,
+            # hide source guides; mask contour remains on registration layer.
+            control("previous",False);control("following",False);control("pin-guides",False)
+            assert displayed()==initial
+            for i,row in enumerate(rows):
+                kind=row["kind"]
+                if kind=="lasso" or kind=="select":
+                    click("lasso" if kind=="lasso" else "marquee");stroke(row["points"]);geometric.append(page.locator("#selection-status").inner_text())
+                elif kind=="material":
+                    click("material");control("material-tolerance",row.get("tolerance",12))
+                    x,y=coords([row["point"]])[0];page.mouse.click(x,y)
+                    msg=page.locator("#selection-status").inner_text();assert msg.startswith("Material · "),msg
+                    selections.append(msg)
+                    if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-material.png"),full_page=True)
+                elif kind=="clear":click("clear-selection")
+                elif kind=="paint":
+                    click("brush");control("lock-alpha",bool(row.get("lockAlpha",False)))
+                    control("glaze",row.get("glaze","normal"));control("ink-reserve",row.get("inkCutoff") is not None)
+                    control("ink-cutoff",row.get("inkCutoff",80));control("hardness",row.get("hardness",100))
+                    control("opacity",row.get("opacity",100));control("size",row["size"]);control("color",row["color"])
+                    stroke(row["points"])
+                elif kind=="undo":click("undo")
+                elif kind=="redo":click("redo")
+                else:raise ValueError(f"unsupported browser recipe row: {kind}")
+                assert status.get_attribute("data-error")=="false",status.inner_text()
+            final=displayed()
+            assert final!=initial and page.locator("#download").is_enabled()
+            if inspect is not None:
+                (inspect/"display-after.rgba").write_bytes(final)
+                page.screenshot(path=str(inspect/"painted.png"),full_page=True)
+            def download(id,target):
+                with page.expect_download(timeout=20000) as event:click(id)
+                event.value.save_as(target)
+                return event.value.suggested_filename
+            name=download("download",out)
+            assert not errors,(errors,external)
+            if inspect is not None:
+                draft=inspect/"draft.png";download("draft",draft)
+                page.locator("#reopen").set_input_files(draft)
+                expect(page.locator("#status")).to_have_text(re.compile(r"^Reopened"),timeout=20000)
+                assert displayed()==final
+                assert page.locator("#selection-status").inner_text().startswith("Selection off")
+                reopened=inspect/"reopened.png";download("download",reopened)
+                with Image.open(reopened) as image,Image.open(out) as candidate:
+                    assert image.tobytes()==candidate.tobytes()
+                page.screenshot(path=str(inspect/"reopened.png.screen.png"),full_page=True)
+            assert not errors and not external,(errors,external)
+            result={"actual_browser":True,"browser":browser.version,"viewport":list(viewport),
+                    "material_selections":selections,"geometric_selections":geometric,"source_overlay_pixels_excluded":True,
+                    "reopened_candidate_exact_rgba":inspect is not None,"filename":name,
+                    "png_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),
+                    "display_rgba_sha256":hashlib.sha256(final).hexdigest(),"external_requests":0,"page_errors":0}
+            out.with_name(out.name+".browser.json").write_text(json.dumps(result,indent=2))
+            return result
+        finally:browser.close()
 
 def dump(path, doc):
     path.write_text(json.dumps(doc))
@@ -774,6 +966,80 @@ class ArtistPainterTests(unittest.TestCase):
         before,after=Project(self.project),Project(self.root/"revision/project.json")
         for frame in range(before.frames):
             self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_material_selection_intersects_lasso_and_guarded_revision(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        for filename in ("eye-a.png","eye-b.png"):
+            with Image.open(self.source/filename) as src: im=src.copy()
+            im.putpixel((8,8),(168,105,71,255))
+            for y in range(6,12):im.putpixel((11,y),(40,50,60,255))
+            im.save(self.source/filename)
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"material")
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertNotEqual(candidate.tobytes(),current.tobytes())
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for y in range(24):
+                for x in range(24):
+                    a=current.getpixel((x,y));inside=(5<=x<19 and 6<=y<12) or (14<=x<19 and 12<=y<15)
+                    if not inside or a[3]==0 or max(abs(v-k) for v,k in zip(a[:3],[165,102,68]))>4:
+                        self.assertEqual(candidate.getpixel((x,y)),a,(x,y))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_material_selection_in_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        recipe=[{"kind":"lasso","points":[[5,6],[19,6],[19,15],[5,15],[5,6]]},
+                {"kind":"material","point":[7.5,8.5],"tolerance":0},
+                {"kind":"paint","color":"#4488cc","size":10,"lockAlpha":True,
+                  "points":[[5.5,10.5],[18.5,10.5]]},{"kind":"undo"},{"kind":"redo"}]
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        result=chromium_recipe(self.target/"01.html",out,recipe,binary,inspect=self.root/"inspect")
+        self.assertTrue(result["reopened_candidate_exact_rgba"])
+        self.assertIn("#a56644 ±0",result["material_selections"][0])
+        # Same file-based controls at a narrow viewport, with real browser
+        # scrolling and mouse coordinates (not real touchscreen/stylus).
+        mobile=self.root/"mobile.png"
+        mobile_result=chromium_recipe(self.target/"01.html",mobile,recipe,binary,
+            viewport=(390,844),inspect=self.root/"mobile-inspect")
+        self.assertTrue(mobile_result["reopened_candidate_exact_rgba"])
+        self.assertEqual(mobile_result["external_requests"],0)
+        with Image.open(mobile) as candidate,Image.open(seed) as current:
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for y in range(24):
+                for x in range(24):
+                    a=current.getpixel((x,y))
+                    if not (5<=x<19 and 6<=y<15) or a[:3]!=(165,102,68) or a[3]==0:
+                        self.assertEqual(candidate.getpixel((x,y)),a,(x,y))
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertNotEqual(candidate.tobytes(),current.tobytes())
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for y in range(24):
+                for x in range(24):
+                    a=current.getpixel((x,y))
+                    if not (5<=x<19 and 6<=y<15) or a[:3]!=(165,102,68) or a[3]==0:
+                        self.assertEqual(candidate.getpixel((x,y)),a,(x,y))
+            self.assertEqual(candidate.getpixel((8,10)),(68,136,204,255))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

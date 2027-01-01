@@ -13,7 +13,7 @@ import time
 
 from .audio_edit import _revision
 from .core import fail
-from .lossless_master import _decode_args, _read_exact
+from .lossless_master import _decode_args, _read_exact, _hash_exact
 from .project_bundle import _open_contained, _fdstamp, _transfer
 from .project_history import _direct_json, _publish, _digest, _canonical, MAX_RECORD_BYTES
 from .rendering import verify_project_mp4, probe, _stream_times
@@ -85,14 +85,21 @@ def _decode(path,stream,*,size=None,count=None,presentation=None,channels=None):
             try:
                 while remaining:
                     n=min(step,remaining)
-                    raw=pool.submit(_read_exact,proc.stdout,n).result(timeout=_remaining(deadline))
-                    if len(raw)!=n:fail('decoded comparison stream is truncated')
-                    digest.update(raw)
-                    if stream=='video':frames.append(hashlib.sha256(raw).hexdigest())
-                    elif presentation_remaining:
-                        used=min(presentation_remaining,n)
-                        prefix.update(memoryview(raw)[:used]);presentation_remaining-=used
-                    remaining-=n;del raw
+                    if stream=='video':
+                        # Same ordered full native RGB stream digest plus one
+                        # exact digest per frame; no full decoded frame buffer.
+                        got,frame_hash=pool.submit(_hash_exact,proc.stdout,n,digest).result(timeout=_remaining(deadline))
+                        if got!=n:fail('decoded comparison stream is truncated')
+                        frames.append(frame_hash)
+                    else:
+                        raw=pool.submit(_read_exact,proc.stdout,n).result(timeout=_remaining(deadline))
+                        if len(raw)!=n:fail('decoded comparison stream is truncated')
+                        digest.update(raw)
+                        if presentation_remaining:
+                            used=min(presentation_remaining,n)
+                            prefix.update(memoryview(raw)[:used]);presentation_remaining-=used
+                        del raw
+                    remaining-=n
                 if pool.submit(proc.stdout.read,1).result(timeout=_remaining(deadline)) or proc.wait(timeout=_remaining(deadline))!=0:
                     fail('comparison decoder has extra bytes or an error')
             finally:

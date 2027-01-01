@@ -94,6 +94,27 @@ Each editor opens with the current registered drawing as its editable raster:
   It does not affect normal unlocked paint or eraser. The ordinary selection
   and alpha guards still apply. A completely protected stroke does not add
   a history entry.
+- Use **Sample material** (**C**) to isolate a palette region rather than
+  a geometric silhouette or a single four-connected fill. Choose its
+  **Material RGB tolerance** (0–64, default 12), then click a visible
+  color on the active native cel. All visible pixels whose displayed
+  red, green and blue each differ from the sample by no more than
+  the tolerance are selected, including disconnected matching shapes
+  (for example separate metallic embroidery motifs). A previous
+  rectangle, freehand lasso or material mask intersects that result;
+  clear the previous selection first if you intend to broaden it.
+  A transparent or excluded starting point retains the existing gate.
+  The gold pixel contour lives on the guide canvas, not the exported
+  candidate. Once selected, the mask is spatially fixed until explicitly
+  changed or cleared: painting and erasing don't change which positions
+  can be edited, and changing the tolerance applies only on the next
+  sample. Switch to brush or fill to apply the desired material finish;
+  the connected region fill still respects its own seed/tolerance and
+  adjacency even within a disconnected material mask. Silhouette lock
+  remains useful to preserve alpha; unlocked painting or erasure changes
+  alpha only at the already selected pixels. A whole-cel seed or reopening
+  a draft clears the mask. This is explicit color isolation, not a
+  semantic segmenter, vector fill, or automatic color correction.
 - **Region fill** recolors only the four-connected visible region whose color
   and alpha are within the selected 0–64 channel tolerance of the picked
   pixel. At 0 only the exact displayed color matches; start with a low value
@@ -604,6 +625,67 @@ pass; a full shot's continuous reflected light would need coordinated
 finishing across neighboring drawings rather than applying this single hold
 as a finished production lighting solution.
 
+
+## Material-selective finishing in actual Chromium (original Rainlight)
+
+A broad Screen glaze can wash the contrasting colors of a costume into one
+value. A sampled material mask allows intentionally wide, soft brush motion
+without accidentally tinting nearby details. On the original Rainlight
+sleeve and scarf-tail native cels for project frames [92, 96), isolate the
+bright gold cuff lines (including several disconnected diamond motifs) and
+the rose fabric independently. The sleeve's rectangle bounds the editing
+region; the material click selects only similar gold colors inside it.
+The scarf's sample excludes its different-colored gold piping and darkest
+outline. Move to the locked Screen brush and stroke across the selected
+region. The material mask remains fixed as the paint changes the colors.
+
+Prepare a new guarded Artist Pass with the sleeve registration pins
+[103,160], [148,470], [373,413] and scarf-tail pins [205,178], [121,330].
+Use the generated local painter pages for the requested four-frame hold.
+These trusted reproducible local browser-test recipes demonstrate the
+actual controls and pointer paths; for real artwork choose your own
+regions, tolerance and color after inspecting the native source. Remove
+the material row for the ordinary geometry-only comparison.
+
+**Sleeve recipe**
+
+```json
+[
+ {"kind":"select","points":[[325.5,361.5],[426.5,461.5]]},
+ {"kind":"material","point":[392.5,418.5],"tolerance":64},
+ {"kind":"paint","glaze":"screen","color":"#ffe6b9","size":86,"hardness":35,"opacity":74,"lockAlpha":true,"points":[[352.5,394.5],[373.5,395.5],[390.5,409.5],[385.5,432.5],[360.5,435.5]]},
+ {"kind":"clear"}
+]
+```
+
+**Scarf-tail recipe**
+
+```json
+[
+ {"kind":"select","points":[[69.5,49.5],[303.5,429.5]]},
+ {"kind":"material","point":[159.5,290.5],"tolerance":45},
+ {"kind":"paint","glaze":"screen","color":"#f6b393","size":92,"hardness":10,"opacity":33,"lockAlpha":true,"points":[[219.5,142.5],[204.5,178.5],[188.5,220.5],[165.5,260.5],[142.5,303.5],[124.5,349.5],[125.5,382.5]]},
+ {"kind":"clear"}
+]
+```
+
+Actual Chromium 158.0.8127.0 at a local desktop-sized viewport sampled
+the sleeve's RGB #fcd092 with tolerance 64 and selected 372 visible native
+pixels; the scarf sampled #8e5a62 with tolerance 45 and selected 29,820.
+The identical broad Screen strokes without the material gate also changed
+5,695 nonmatching sleeve and 1,709 nonmatching scarf pixels. The material
+gated version preserved all of those non-target pixels, gave byte-identical
+results to the ordinary version *inside* the selected regions, and changed
+372 gold pixels and 24,592 rose pixels. All source alpha samples and hidden
+transparent RGB stayed unchanged. Both actual browser downloads were saved
+as drafts, reopened locally, and exported again with exact original
+candidate RGBA. This proof preserves metallic glints over a dark cuff and
+adds shade-aware fabric sheen while leaving the other palette intact.
+It's a registered local finishing proof, not semantic color segmentation,
+automatic materials, professional character art certification, or
+full-shot lighting continuity: neighboring cels need a coordinated
+finishing pass for an actual continuous lighting design.
+
 ## Bounds, safety, and remaining limitations
 
 The current source guard allows one to four registered standalone held-cel
@@ -644,6 +726,18 @@ external script, form action, model or cloud service is invoked. Output
 contains actual original reference art, so keep private character work
 private. Nothing is uploaded or applied automatically.
 
+Sampled material selection performs at most one bounded native rectangle
+scan (four million pixels) of displayed RGB from the active artwork, and
+retains one byte per native pixel like the lasso. It ignores transparent
+pixels and intersects any prior mask. It snapshots neither undo history
+nor source uploads. Rendering its hard pixel contour uses the already
+allocated scratch canvas and one temporary RGBA bounding-box image, not
+the art raster. The selection guide does not enter exported bytes. Material
+selection uses RGB similarity rather than semantic membership: similar
+colors on non-target objects can also be selected unless restricted by
+a rectangle/lasso. A brush, eraser and fill cannot write outside the
+frozen gate, and alpha protection still depends on the chosen paint mode.
+
 Dark-ink reserve uses the same bounded loop: multiply existing mask ×
 opacity by `t*t*(3-2*t)`, where `t=clamp((max(R,G,B)-cutoff)/32,0,1)` on
 the original displayed pre-action channel values. No extra image or mask
@@ -665,13 +759,27 @@ straight-RGBA preservation.
 
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
-Krita replacement. It includes hard rectangular and freehand lasso editing boundaries; it has
+Krita replacement. It includes hard rectangular, freehand lasso and sampled material editing boundaries; it has
 no selection feathering, selection transforms, curve smoothing, editable vector
 paths or full-project live composition. Tests include actual generated
 event handlers with the real Node Canvas raster backend, exact untouched
 straight-RGBA checks, draft reopen, erasure, undo/redo, invalid file and
 registration rejection, actual candidate PNGs, and guarded native
-plan/apply to a new project copy. The browser DOM is simulated; actual browser
-GUI layout, browser-specific stylus/touch behavior, and real human artist
-acceptance are not yet verified. The ordinary Python source/guard tests do
-not require Node or the optional Canvas module.
+plan/apply to a new project copy. The portable native Canvas test backend simulates the DOM. An optional
+actual local Chromium test now validates the generated file-based document
+with real mouse-coordinate selection/painting at desktop and narrow
+viewports, undo/redo, downloads, draft reopen, exact reopened candidate
+RGBA, and guarded native project application. It uses a caller-supplied
+test Chromium executable and optional Python Playwright, not browser
+installation, a logged-in browser session, or a website. Run it explicitly:
+
+```sh
+ANIMEI_CHROMIUM_TEST_BINARY=/absolute/path/to/chromium \
+  python -m unittest discover -s tests -p test_artist_painter.py -v
+```
+
+The browser receives no network requests outside the local file/data/blob
+workflow. This is one actual Chromium build and controlled viewport
+exercise, not certification of other browsers, real touchscreen/stylus
+input, or human artist acceptance. The ordinary Python source/guard tests
+do not require Node, the optional Canvas module, Playwright or Chromium.
