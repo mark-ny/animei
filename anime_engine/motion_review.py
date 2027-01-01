@@ -17,7 +17,7 @@ from .core import Scene, fail, integer, number, multiply
 from .project_bundle import _target, _rename_noreplace
 from .project_history import _digest
 from .rig import point
-from .scene_revision import _snapshot, _copy_and_fingerprint, _flatten, pixel_difference
+from .scene_revision import _snapshot, _copy_and_fingerprint, _flatten, pixel_difference, _frame_hash
 
 FORMAT = 'animei-motion-review-1'
 MAX_FRAMES = 96
@@ -131,8 +131,7 @@ def review(source, target, start, end, *, controls=(), drawings=(),
             prior=records[-1] if records else None
             delta=None
             if previous_image is not None:
-                delta,_mask=pixel_difference(previous_image,image)
-                del _mask
+                delta,_=pixel_difference(previous_image,image,include_mask=False)
             landmark,exposures=_motion(scene,frame,controls,drawings,rows,prior)
             advisories=[]
             for ident,m in landmark.items():
@@ -144,7 +143,7 @@ def review(source, target, start, end, *, controls=(), drawings=(),
             if thresholds['visible_fraction'] is not None and fraction is not None and fraction>thresholds['visible_fraction']:
                 advisories.append({'kind':'visible_fraction','observed':fraction,'threshold':thresholds['visible_fraction']})
             records.append({'frame':frame,'time_seconds':frame/scene.fps,
-                'rgba_sha256':hashlib.sha256(image.tobytes()).hexdigest(),'adjacent':delta,
+                'rgba_sha256':_frame_hash(image),'adjacent':delta,
                 'visible_fraction':fraction,'controls':landmark,'drawings':exposures,'advisories':advisories})
             thumb=_flatten(image,48);thumb.thumbnail((236,210),Image.Resampling.LANCZOS);thumbs[frame]=thumb
             previous_image=image

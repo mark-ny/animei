@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.57.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.58.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.58: Relaylight painted acting, feathered material masks, and bounded review transport
+
+- Relaylight is an original five-second, native-HD articulated lever-pull scene using independently generated original painted source illustrations, registered character parts, weighted limb meshes, planted boots, mechanism/hand contact, lamp payoff and matched close framing. All bundled illustration source assets are compressed WebP; the executable example is local and requires no model API. It demonstrates more detailed artwork supplied to the engine, not automatic studio-quality art generation. See `docs/RELAYLIGHT.md`.
+- Optional feathered material masks soften color/tonal edit boundaries in the registered cel painter. The captured material weights remain frozen for edits, multiply with existing selections, and preserve guarded alpha when silhouette-locked. Desktop and narrow-viewport Chromium mouse interactions verified; physical stylus/touch remains unverified. See `docs/ARTIST_PAINTER.md`.
+- Native scene revision, motion review and render comparison use bounded strip calculations and native hashes, and reject unexpected temporary-spool corruption. Baseline/candidate review results and actual native encoded/decoded media match. Scene revision peak Python memory decreased in the tested fixture; elapsed times vary, and there is no universal speed or RAM claim. See `docs/REVIEW_TRANSPORT.md`.
 
 ## Version 0.57: Skylatch full-body acting, material selection, and bounded lossless transport
 

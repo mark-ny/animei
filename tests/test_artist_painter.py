@@ -561,6 +561,50 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");assert.match(get("selection-status").textContent,/Selection off/);
    assert(brushed.equals(pixels()));
+ }else if(mode==="material-feather"){
+   const old=initial,rgb=[165,102,68],expectedWeight=(distance)=>distance<=8?255:distance>=32?0:Math.round(255*((32-distance)/24)**2*(3-2*(32-distance)/24));
+   const target=[40,120,220],match=(x,y)=>x>=5&&x<19&&y>=6&&y<15;
+   get("marquee").click();stroke([[5.5,6.5],[18.5,14.5]]);
+   get("material").click();get("material-tolerance").value="32";get("material-feather").value="24";get("material-feather").emit("input");
+   assert.equal(get("material-feather-label").textContent,"24 / 32");
+   pointer("pointerdown",7.5,8.5);
+   assert.match(get("selection-status").textContent,/feather 24.*partial/);
+   assert(initial.equals(pixels())&&get("undo").disabled);
+   // Re-sample with wider hard tolerance, retaining every previous fractional
+   // weight. The mask intersects, not broadens or intensifies.
+   get("material-tolerance").value="64";get("material-feather").value="0";pointer("pointerdown",7.5,8.5);
+   assert.match(get("selection-status").textContent,/partial/);
+   get("lock-alpha").checked=true;get("opacity").value="100";
+   paint("#2878dc",16,[[5.5,10.5],[18.5,10.5],[5.5,10.5]]);
+   const painted=pixels();
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const q=(y*w+x)*4;assert.equal(painted[q+3],old[q+3]);
+     if(!match(x,y)||!old[q+3]||Math.max(...rgb.map((v,k)=>Math.abs(old[q+k]-v)))>=32)assert.deepEqual(painted.subarray(q,q+4),old.subarray(q,q+4));
+   }
+   for(let x=7;x<=11;x++){
+     const base=Array.from(old.subarray((8*w+x)*4,(8*w+x)*4+3)),weight=expectedWeight((x-7)*8)/255;
+     assert.deepEqual(rgba(x,8),[...base.map((v,k)=>Math.round(v+(target[k]-v)*weight)),255],x);
+   }
+   get("undo").click();assert(old.equals(pixels()));get("redo").click();assert(painted.equals(pixels()));get("undo").click();
+   // Same gate for connected fill, no repeated weight on one action.
+   get("fill").click();get("color").value="#2878dc";get("tolerance").value="64";pointer("pointerdown",7.5,8.5);
+   for(let x=7;x<=11;x++)assert.deepEqual(rgba(x,8),Array.from(painted.subarray((8*w+x)*4,(8*w+x)*4+4)));
+   get("undo").click();assert(old.equals(pixels()));
+   // Eraser attenuates alpha according to the exact frozen weight.
+   get("lock-alpha").checked=false;get("eraser").click();get("size").value="16";
+   stroke([[5.5,10.5],[18.5,10.5],[5.5,10.5]]);
+   for(let x=7;x<=11;x++)assert.equal(rgba(x,8)[3],255-expectedWeight((x-7)*8));
+   get("undo").click();assert(old.equals(pixels()));
+   // Unlocked opaque brush on solid pixels yields the same weighted RGB;
+   // permit a one-channel Canvas premultiplication rounding difference.
+   paint("#2878dc",16,[[5.5,10.5],[18.5,10.5],[5.5,10.5]]);
+   for(let x=7;x<=11;x++){
+     const expected=Array.from(painted.subarray((8*w+x)*4,(8*w+x)*4+4));
+     assert(rgba(x,8).every((v,k)=>Math.abs(v-expected[k])<=1),x);
+   }
+   get("undo").click();assert(old.equals(pixels()));
+   get("lock-alpha").checked=true;paint("#2878dc",16,[[5.5,10.5],[18.5,10.5]]);
+   assert(painted.equals(pixels()),"retrace changed weighted stroke coverage");
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
    for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";get("ink-reserve").checked=row.inkCutoff!=null;get("ink-cutoff").value=String(row.inkCutoff??80);if(row.kind==="paint")paint(row.color,row.size,row.points);
@@ -569,7 +613,7 @@ function paint(color,width,points){get("brush").click();get("color").value=color
      else if(row.kind==="seed")get("seed-"+row.role).click();
      else if(row.kind==="select"){get("marquee").click();stroke(row.points);}
      else if(row.kind==="lasso"){get("lasso").click();stroke(row.points);}
-     else if(row.kind==="material"){get("material").click();get("material-tolerance").value=String(row.tolerance??12);pointer("pointerdown",...row.point);}
+     else if(row.kind==="material"){get("material").click();get("material-tolerance").value=String(row.tolerance??12);get("material-feather").value=String(row.feather??0);pointer("pointerdown",...row.point);}
      else if(row.kind==="clear")get("clear-selection").click();
      else throw Error("unknown trusted test recipe");}
  }else throw Error("bad test mode");
@@ -680,7 +724,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                 if kind=="lasso" or kind=="select":
                     click("lasso" if kind=="lasso" else "marquee");stroke(row["points"]);geometric.append(page.locator("#selection-status").inner_text())
                 elif kind=="material":
-                    click("material");control("material-tolerance",row.get("tolerance",12))
+                    click("material");control("material-tolerance",row.get("tolerance",12));control("material-feather",row.get("feather",0))
                     x,y=coords([row["point"]])[0];page.mouse.click(x,y)
                     msg=page.locator("#selection-status").inner_text();assert msg.startswith("Material · "),msg
                     selections.append(msg)
@@ -717,6 +761,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                 with Image.open(reopened) as image,Image.open(out) as candidate:
                     assert image.tobytes()==candidate.tobytes()
                 page.screenshot(path=str(inspect/"reopened.png.screen.png"),full_page=True)
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),"viewport overflow"
             assert not errors and not external,(errors,external)
             result={"actual_browser":True,"browser":browser.version,"viewport":list(viewport),
                     "material_selections":selections,"geometric_selections":geometric,"source_overlay_pixels_excluded":True,
@@ -1040,6 +1085,57 @@ class ArtistPainterTests(unittest.TestCase):
         project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
         self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
         self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+
+    def feather_fixture(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        for filename in ("eye-a.png","eye-b.png"):
+            with Image.open(self.source/filename) as src: im=src.copy()
+            for x in range(7,12): im.putpixel((x,8),(165+(x-7)*8,102,68,255))
+            im.save(self.source/filename)
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        return seed
+
+    def check_feather(self,seed,out):
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for y in range(24):
+                for x in range(24):
+                    src=current.getpixel((x,y))
+                    if not (5<=x<19 and 6<=y<15) or src[3]==0 or max(abs(v-k) for v,k in zip(src[:3],[165,102,68]))>=32:
+                        self.assertEqual(candidate.getpixel((x,y)),src,(x,y))
+            for x in range(7,12):
+                src=current.getpixel((x,8));distance=(x-7)*8
+                f=max(0,min(1,(32-distance)/24));weight=int(255*f*f*(3-2*f)+.5)/255
+                want=tuple(int(v+(k-v)*weight+.5) for v,k in zip(src[:3],[40,120,220]))+(255,)
+                self.assertEqual(candidate.getpixel((x,8)),want,x)
+
+    def test_feather_material_all_paint_modes(self):
+        seed=self.feather_fixture()
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"material-feather")
+        self.check_feather(seed,out)
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+
+    def test_feather_material_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        seed=self.feather_fixture()
+        recipe=[{"kind":"select","points":[[5.5,6.5],[18.5,14.5]]},
+          {"kind":"material","point":[7.5,8.5],"tolerance":32,"feather":24},
+          {"kind":"material","point":[7.5,8.5],"tolerance":64,"feather":0},
+          {"kind":"paint","color":"#2878dc","size":16,"lockAlpha":True,"points":[[5.5,10.5],[18.5,10.5],[5.5,10.5]]},
+          {"kind":"undo"},{"kind":"redo"}]
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"{width}.png";result=chromium_recipe(self.target/"01.html",out,recipe,binary,viewport=(width,height),inspect=self.root/f"{width}-inspect")
+            self.assertIn("feather 24",result["material_selections"][0])
+            self.assertIn("partial",result["material_selections"][1])
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            self.check_feather(seed,out)
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

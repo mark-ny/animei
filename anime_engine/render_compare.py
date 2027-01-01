@@ -20,6 +20,7 @@ from .core import fail, integer
 from .frame_reuse import make_frame_reuse
 from .project_history import _direct_json, _publish, _digest, _canonical, MAX_RECORD_BYTES
 from .rendering import make_cache, peak_rss_mib
+from .raster_bytes import raster_chunks
 from .shot_replace import _project_snapshot, _transfer_files
 from .timeline import Project
 
@@ -77,9 +78,12 @@ def _worker(source,ranges,name,cache_mib):
     for index in indices:
         image=reuse.frame(index) if reuse is not None else project.frame(index,patch_cache=cache)
         if image.mode!='RGBA' or image.size!=project.size:fail('expected actual native RGBA frame')
-        raw=image.tobytes();digest.update(raw)
-        hashes.append({'project_frame':index,'sha256':hashlib.sha256(raw).hexdigest()})
-        del raw,image
+        frame_digest=hashlib.sha256();count=0
+        for chunk in raster_chunks(image,'RGBA'):
+            digest.update(chunk);frame_digest.update(chunk);count+=len(chunk)
+        if count!=project.width*project.height*4:fail('unexpected actual native RGBA frame byte count')
+        hashes.append({'project_frame':index,'sha256':frame_digest.hexdigest()})
+        del image
     return {'configuration':config,'frames':hashes,'rgba_sha256':digest.hexdigest(),
             'render_and_hash_wall_seconds':round(time.monotonic()-wall0,6),
             'render_and_hash_cpu_seconds':round(time.process_time()-cpu0,6),

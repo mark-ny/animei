@@ -115,6 +115,32 @@ Each editor opens with the current registered drawing as its editable raster:
   alpha only at the already selected pixels. A whole-cel seed or reopening
   a draft clears the mask. This is explicit color isolation, not a
   semantic segmenter, vector fill, or automatic color correction.
+- Optional **Material feather** (0–32, default 0) grades that color
+  isolation *inside* its sampled RGB tolerance; it is not a spatial blur,
+  automatic edge classification or larger selection. At 0 the prior
+  hard material gate is unchanged. Let `T` be tolerance and `F` the
+  requested feather clamped to `T`. For `F>0`, the maximum absolute
+  displayed RGB channel difference `d` has full weight at or below
+  `T-F`, smoothstep falloff inside `(T-F,T)`, and zero at or beyond
+  `T`. The frozen per-pixel weight is rounded to one unsigned byte.
+  The count includes only nonzero weights; partial pixels get a faint
+  amber guide tint distinct from the solid outline. A new sample
+  takes the minimum of its new weight and any previous selection's
+  weight, so repeated sampling cannot broaden or strengthen the old
+  gate. Clear first if you want to widen or strengthen it.
+  Every brush, eraser and connected fill applies the frozen material
+  weight once, multiplying its existing coverage and opacity. Locked
+  brush and fill also multiply dark-ink reserve weight (when enabled)
+  and preserve existing silhouette alpha. The unlocked brush
+  attenuates a scratch copy of its coverage, never reweights its
+  cumulative stroke raster. A feathered eraser attenuates alpha;
+  it is intentionally not a silhouette-preserving operation. As
+  before, no operation affects zero-weight pixels or transparent
+  hidden RGB outside the selected gate, and the original registration
+  guides never enter the PNG. Selection is temporary and does not
+  survive seed/reopen. Use a soft, low-opacity Screen glaze on a
+  scarf's near-color highlights to avoid abrupt tonal boundaries
+  while retaining the outline and exact neighboring artwork.
 - **Region fill** recolors only the four-connected visible region whose color
   and alpha are within the selected 0–64 channel tolerance of the picked
   pixel. At 0 only the exact displayed color matches; start with a low value

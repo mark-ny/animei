@@ -15,6 +15,7 @@ from .core import Scene, fail, integer, matrix, multiply, MAX_FILE
 from .project_bundle import _open_contained, _fdstamp, _transfer, _target, _rename_noreplace
 from .project_history import _relative, _unique_object, _digest
 from .rig import point
+from .raster_bytes import raster_chunks, update_rgba_digest
 
 FORMAT = 'animei-scene-revision-review-1'
 MAX_SOURCE_BYTES = 256 * 1024 * 1024  # each immutable staged source
@@ -22,6 +23,9 @@ MAX_SOURCE_FILES = 1024
 MAX_FRAMES = 8
 MAX_WORK_PIXELS = 64_000_000  # combined two revisions; both are evaluated at native size
 MAX_REPORT_BYTES = 4 * 1024 * 1024
+# Bound each intermediate Pillow raster to a full-width row band. The two
+# input composites and optional final one-channel mask remain at native size.
+_DIFF_STRIP_BYTES = 512 * 1024
 
 
 def _read_document(path):
@@ -106,27 +110,122 @@ def _max_channels(diff):
     return out
 
 
-def _flatten(im, v):
+def _row_bands(size):
+    width, height = size
+    rows = max(1, _DIFF_STRIP_BYTES // (width * 4))
+    for top in range(0, height, rows):
+        yield top, min(height, top + rows)
+
+
+def _flatten_band(im, v):
     bg = Image.new('RGBA', im.size, (v, v, v, 255))
     bg.alpha_composite(im)
     return bg.convert('RGB')
 
 
-def pixel_difference(before, after):
-    """Exact per-pixel raw RGBA and alpha delta, plus rendered RGB over black/white."""
-    if before.mode != 'RGBA' or after.mode != 'RGBA' or before.size != after.size:
-        fail('pixel review requires equal-size RGBA frames')
+def _flatten(im, v):
+    # Keep exact native matte composition and the original full-image resize,
+    # but avoid a full-size temporary RGBA opaque matte.
+    width, height = im.size
+    if not width or not height or width * height * 4 <= _DIFF_STRIP_BYTES:
+        return _flatten_band(im, v)
+    out = Image.new('RGB', im.size)
+    for top, bottom in _row_bands(im.size):
+        strip = im.crop((0, top, width, bottom))
+        rgb = _flatten_band(strip, v)
+        out.paste(rgb, (0, top))
+        del rgb, strip
+    return out
+
+
+def _difference_band(before, after):
     raw = ImageChops.difference(before, after)
     alpha = _metrics(raw.getchannel('A'))
     rgba = _metrics(_max_channels(raw))
     del raw
-    dark = _max_channels(ImageChops.difference(_flatten(before, 0), _flatten(after, 0)))
-    light = _max_channels(ImageChops.difference(_flatten(before, 255), _flatten(after, 255)))
+    dark = _max_channels(ImageChops.difference(_flatten_band(before, 0), _flatten_band(after, 0)))
+    light = _max_channels(ImageChops.difference(_flatten_band(before, 255), _flatten_band(after, 255)))
     visible = ImageChops.lighter(dark, light)
     stats = {'rgba': rgba, 'alpha': alpha, 'visible_over_black': _metrics(dark),
              'visible_over_white': _metrics(light), 'visible_either_matte': _metrics(visible)}
-    stats['raw_only_pixels'] = rgba['pixels'] - stats['visible_either_matte']['pixels']
     return stats, visible
+
+
+def _merge_metrics(acc, partial, top):
+    acc['pixels'] += partial['pixels']
+    acc['max_channel_delta'] = max(acc['max_channel_delta'], partial['max_channel_delta'])
+    box = partial['bounds']
+    if box is None:
+        return
+    translated = [box[0], box[1] + top, box[2], box[3] + top]
+    old = acc['bounds']
+    acc['bounds'] = translated if old is None else [
+        min(old[0], translated[0]), min(old[1], translated[1]),
+        max(old[2], translated[2]), max(old[3], translated[3])]
+
+
+def pixel_difference(before, after, *, include_mask=True):
+    """Full native raw/alpha and black/white matte metrics, exact optional L mask."""
+    if before.mode != 'RGBA' or after.mode != 'RGBA' or before.size != after.size:
+        fail('pixel review requires equal-size RGBA frames')
+    width, height = before.size
+    if width * height * 4 <= _DIFF_STRIP_BYTES:
+        stats, visible = _difference_band(before, after)
+    else:
+        # Pixel-local operations have identical arithmetic on every band.
+        # Counts sum; max channel deltas and translated exclusive bounds merge.
+        visible = Image.new('L', before.size) if include_mask else None
+        stats = {key: {'pixels': 0, 'bounds': None, 'max_channel_delta': 0}
+                 for key in ('rgba', 'alpha', 'visible_over_black', 'visible_over_white', 'visible_either_matte')}
+        for top, bottom in _row_bands(before.size):
+            bounds = (0, top, width, bottom)
+            a, b = before.crop(bounds), after.crop(bounds)
+            partial, hit = _difference_band(a, b)
+            for key, metric in partial.items():
+                _merge_metrics(stats[key], metric, top)
+            if visible is not None:
+                visible.paste(hit, (0, top))
+            del a, b, partial, hit
+    stats['raw_only_pixels'] = stats['rgba']['pixels'] - stats['visible_either_matte']['pixels']
+    return stats, visible if include_mask else None
+
+
+def _frame_hash(image):
+    digest = hashlib.sha256()
+    update_rgba_digest(digest, image)
+    return digest.hexdigest()
+
+
+def _write_spooled_frame(path, image, size):
+    if image.mode != 'RGBA' or image.size != size:
+        fail('expected native RGBA revision frame')
+    digest = hashlib.sha256()
+    count = 0
+    with path.open('xb') as stream:
+        for chunk in raster_chunks(image, 'RGBA'):
+            if stream.write(chunk) != len(chunk):
+                fail('short revision frame write')
+            digest.update(chunk)
+            count += len(chunk)
+    if count != size[0] * size[1] * 4:
+        fail('unexpected revision frame byte count')
+    return digest.hexdigest()
+
+
+def _read_spooled_frame(path, size, expected):
+    # Read at most one known native RGBA frame plus a sentinel byte; refuse
+    # corrupted/truncated/extra bytes before comparing against its earlier hash.
+    n = size[0] * size[1] * 4
+    with _open_contained(path.parent, path.name) as stream:
+        stamp = _fdstamp(stream)
+        if stamp[2] != n:
+            fail('spooled revision frame no longer matches its frozen RGBA hash')
+        data = stream.read(n + 1)
+        if _fdstamp(stream) != stamp:
+            fail('spooled revision frame changed while reading')
+    if len(data) != n or hashlib.sha256(data).hexdigest() != expected:
+        fail('spooled revision frame no longer matches its frozen RGBA hash')
+    return Image.frombytes('RGBA', size, data)
 
 
 def _pose(scene, frame):
@@ -177,10 +276,13 @@ def _region(stage, before, after, box, frame):
         return None
     x0,y0,x1,y1=box
     region=(max(0,x0-16),max(0,y0-16),min(before.width,x1+16),min(before.height,y1+16))
-    a,b=(_flatten(im.crop(region),48) for im in (before,after))
-    original_size=a.size
-    for im in (a,b):
-        im.thumbnail((512,512),Image.Resampling.LANCZOS)
+    original_size=(region[2]-region[0],region[3]-region[1])
+    panels=[]
+    for im in (before, after):
+        panel=_flatten(im.crop(region),48)
+        panel.thumbnail((512,512),Image.Resampling.LANCZOS)
+        panels.append(panel)
+    a,b=panels
     panel=max(a.width,160)
     board=Image.new("RGB",(2*panel+36,a.height+86),"#101a25");draw=ImageDraw.Draw(board)
     font=ImageFont.load_default(size=12)
@@ -197,10 +299,14 @@ def _row(board, row, before, after, diff, stats, frame):
     y = 75 + row*355
     draw.text((14,y), f'FRAME {frame}   |   RGBA changed: {stats["rgba"]["pixels"]:,}   |   Alpha: {stats["alpha"]["pixels"]:,}   |   Visible: {stats["visible_either_matte"]["pixels"]:,}',font=ImageFont.load_default(size=16),fill='#dceaf4')
     # Change image shows exact nonzero visible mask, not resized native counts.
-    hit = diff.point(lambda v: 255 if v else 0)
-    heat = Image.new('RGB', diff.size, '#15283b')
-    heat.paste('#ffad66',(0,0,heat.width,heat.height),hit)
-    for i,(label,img) in enumerate((('BEFORE',_flatten(before,48)),('AFTER',_flatten(after,48)),('VISIBLE CHANGE',heat))):
+    for i,label in enumerate(('BEFORE','AFTER','VISIBLE CHANGE')):
+        if i == 2:
+            hit = diff.point(lambda v: 255 if v else 0)
+            img = Image.new('RGB', diff.size, '#15283b')
+            img.paste('#ffad66',(0,0,img.width,img.height),hit)
+            del hit
+        else:
+            img = _flatten(before if i == 0 else after,48)
         x=14+i*346
         draw.text((x,y+26),label,font=ImageFont.load_default(size=13),fill='#93d6d3')
         img.thumbnail((334,300),Image.Resampling.LANCZOS if i!=2 else Image.Resampling.NEAREST)
@@ -229,9 +335,10 @@ def review(before, after, frames, target):
         # Only one scene and one full rendered frame resident. Raw files, not PNG,
         # preserve hidden transparent RGB and avoid extra encode/decode work.
         for i in frames:
-            image=s.frame(i);data=image.tobytes();(temp/f'before-{i}.rgba').write_bytes(data)
-            first_hash[i]=hashlib.sha256(data).hexdigest();poses[i]=_pose(s,i)
-            del image,data
+            image=s.frame(i)
+            first_hash[i]=_write_spooled_frame(temp/f'before-{i}.rgba', image, size)
+            poses[i]=_pose(s,i)
+            del image
         del s
         # Scene world-matrix evaluation uses a self-referential local resolver.
         # Collect its closures before loading another native artwork pool.
@@ -250,10 +357,10 @@ def review(before, after, frames, target):
         draw.text((14,8),'SCENE REVISION / EVALUATED FRAME REVIEW',font=ImageFont.load_default(size=23),fill='white')
         draw.text((14,40),f'{size[0]} x {size[1]}   |   {fps} fps   |   exact native metrics; scaled panels',font=ImageFont.load_default(size=16),fill='#abbdc8')
         for row,i in enumerate(frames):
-            old=Image.frombytes('RGBA',size,(temp/f'before-{i}.rgba').read_bytes());new=s.frame(i)
+            old=_read_spooled_frame(temp/f'before-{i}.rgba',size,first_hash[i]);new=s.frame(i)
             stats,mask=pixel_difference(old,new)
             report['frames'].append({'frame':i,'before_rgba_sha256':first_hash[i],
-                 'after_rgba_sha256':hashlib.sha256(new.tobytes()).hexdigest(),'pixel_difference':stats,'pose':_pose_delta(poses[i],_pose(s,i)),
+                 'after_rgba_sha256':_frame_hash(new),'pixel_difference':stats,'pose':_pose_delta(poses[i],_pose(s,i)),
                  'region_detail':_region(stage,old,new,stats['visible_either_matte']['bounds'],i)})
             _row(board,row,old,new,mask,stats,i)
             del old,new,mask

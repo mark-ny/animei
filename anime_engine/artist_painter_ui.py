@@ -32,8 +32,9 @@ SCRIPT = r"""
    el("ink-reserve").disabled=!tonalReady;
    el("ink-cutoff").disabled=!tonalReady||!el("ink-reserve").checked;
    el("material-tolerance").disabled=!ready||busy||!!stroke||mode!=="material";
+   el("material-feather").disabled=el("material-tolerance").disabled;
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
-   el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.material?"Material · "+selection.material+" ±"+selection.tolerance+" · "+selection.count+" native pixels editable · outside protected":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
+   el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.material?"Material · "+selection.material+" ±"+selection.tolerance+(selection.feather?" · feather "+selection.feather:"")+" · "+selection.count+" native pixels editable"+(selection.partial?" · "+selection.partial+" partial":"")+" · outside protected":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    el("download").disabled=!ready||busy||!!stroke||!changed;
    el("draft").disabled=!ready||busy||!!stroke||!changed;el("reopen").disabled=!ready||busy||!!stroke;
    el("history").textContent="Undo "+undo.length+" / "+limit+" · Redo "+redo.length;
@@ -98,6 +99,9 @@ SCRIPT = r"""
      const i=y*w+x;if(!m[i])continue;
      if(x===0||x===w-1||y===0||y===h-1||!m[i-1]||!m[i+1]||!m[i-w]||!m[i+w]){
        a[q]=255;a[q+1]=221;a[q+2]=93;a[q+3]=245;
+     }else if(gate.weighted&&m[i]<255){
+       // Partial color-range coverage is visible as a restrained amber tint.
+       a[q]=255;a[q+1]=221;a[q+2]=93;a[q+3]=Math.round(65*(255-m[i])/255);
      }
    }
    tc.putImageData(im,l,t);pc.drawImage(tmp,l,t,ww,hh,l,t,ww,hh);
@@ -111,7 +115,7 @@ SCRIPT = r"""
      pc.strokeStyle=color;pc.lineWidth=width;pc.stroke();
    }
  }
- function contains(x,y){return !selection||(x>=selection[0]&&y>=selection[1]&&x<selection[2]&&y<selection[3]&&(!selection.mask||selection.mask[y*w+x]===1));}
+ function contains(x,y){return !selection||(x>=selection[0]&&y>=selection[1]&&x<selection[2]&&y<selection[3]&&(!selection.mask||selection.mask[y*w+x]>0));}
  // Close a freehand polygon in native coordinates. Use the even-odd rule
  // at pixel centers, with lower-inclusive/upper-exclusive intersections.
  // This is a hard editing mask, independent of browser path antialiasing.
@@ -136,7 +140,7 @@ SCRIPT = r"""
      for(let i=0;i+1<crossings.length;i+=2){
        const x0=Math.max(l,Math.ceil(crossings[i]-.5)),x1=Math.min(r,Math.ceil(crossings[i+1]-.5));
        if(x1<=x0)continue;
-       mask.fill(1,y*w+x0,y*w+x1);count+=x1-x0;
+       mask.fill(255,y*w+x0,y*w+x1);count+=x1-x0;
      }
    }
    if(!count)return null;
@@ -158,20 +162,27 @@ SCRIPT = r"""
    if(!data[q+3]){note("Choose a visible material pixel; transparent background is excluded.",true);return;}
    const rgb=[data[q],data[q+1],data[q+2]];
    const tol=Math.max(0,Math.min(64,Math.round(Number(el("material-tolerance").value)||0)));
-   const mask=new Uint8Array(w*h);
-   let count=0,x0=r,y0=b,x1=l,y1=t;
+   const rawFeather=Number(el("material-feather").value),feather=Math.min(tol,Math.max(0,Math.min(32,Math.round(rawFeather)||0)));
+   const inner=tol-feather,mask=new Uint8Array(w*h);
+   let count=0,partial=0,x0=r,y0=b,x1=l,y1=t;
    for(let y=t,i=0;y<b;y++)for(let x=l;x<r;x++,i+=4){
      const k=y*w+x;
-     if((old?.mask&&!old.mask[k])||!data[i+3]||
-       Math.max(Math.abs(data[i]-rgb[0]),Math.abs(data[i+1]-rgb[1]),Math.abs(data[i+2]-rgb[2]))>tol)continue;
-     mask[k]=1;count++;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);
+     if((old?.mask&&!old.mask[k])||!data[i+3])continue;
+     const distance=Math.max(Math.abs(data[i]-rgb[0]),Math.abs(data[i+1]-rgb[1]),Math.abs(data[i+2]-rgb[2]));
+     if(distance>tol)continue;
+     // Full strength inside the core; cubic falloff within the selected
+     // tolerance only. The exact outer boundary is zero at nonzero feather.
+     const f=!feather||distance<=inner?1:(tol-distance)/feather;
+     const weight=Math.min(old?.mask?old.mask[k]:255,Math.round(255*f*f*(3-2*f)));
+     if(!weight)continue;
+     mask[k]=weight;if(weight<255)partial++;count++;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x+1);y1=Math.max(y1,y+1);
    }
    // The sampled visible selected pixel itself must match.
    if(!count){note("No matching visible pixels; retained previous selection.",true);return;}
    const bounds=[x0,y0,x1,y1];bounds.mask=mask;bounds.count=count;
-   bounds.material="#"+rgb.map(v=>v.toString(16).padStart(2,"0")).join("");bounds.tolerance=tol;
+   bounds.material="#"+rgb.map(v=>v.toString(16).padStart(2,"0")).join("");bounds.tolerance=tol;bounds.feather=feather;bounds.weighted=partial>0;bounds.partial=partial;
    selection=bounds;selectionGuides();toggle();
-   note("Material selection includes "+count+" similar visible native pixels"+(old?" inside the previous boundary":"")+". Choose a paint tool; the mask stays fixed.");
+   note("Material selection includes "+count+" similar visible native pixels"+(partial?" ("+partial+" partially selected)":"")+(old?" inside the previous boundary":"")+". Choose a paint tool; the mask stays fixed.");
  }
  function addLassoPoint(p,endpoint=false){
    if(stroke.tooLong)return;
@@ -292,7 +303,9 @@ SCRIPT = r"""
      let modified=false;
      for(let i=0;i<image.data.length;i+=4){
        if(!image.data[i+3]||!mask[i+3])continue;
-       const amount=mask[i+3]/255*stroke.settings.opacity*inkWeight(image.data,i,stroke.settings.inkCutoff);
+       const gate=stroke.settings.selection;
+       const weight=gate?.weighted?gate.mask[(y+Math.floor(i/4/width))*w+x+(i/4)%width]/255:1;
+       const amount=mask[i+3]/255*stroke.settings.opacity*weight*inkWeight(image.data,i,stroke.settings.inkCutoff);
        for(let k=0;k<3;k++){
          const old=image.data[i+k],next=glazeChannel(old,rgb[k],amount,stroke.settings.glaze);
          if(next!==old){image.data[i+k]=next;modified=true;}
@@ -304,11 +317,23 @@ SCRIPT = r"""
      // coverage operation; canvas backends can otherwise differ when applying
      // a global alpha to a destination-out drawImage.
      const image=ctx.getImageData(x,y,width,height), mask=stroke.maskCtx.getImageData(x,y,width,height).data;
-     for(let i=3;i<image.data.length;i+=4)if(mask[i])image.data[i]=Math.round(image.data[i]*(1-mask[i]/255*stroke.settings.opacity));
+     const gate=stroke.settings.selection;
+     for(let i=3;i<image.data.length;i+=4)if(mask[i]){
+       const pixel=(i-3)/4,weight=gate?.weighted?gate.mask[(y+Math.floor(pixel/width))*w+x+pixel%width]/255:1;
+       image.data[i]=Math.round(image.data[i]*(1-mask[i]/255*stroke.settings.opacity*weight));
+     }
      ctx.putImageData(image,x,y);
    }else{
+     // Attenuate a scratch copy, NOT the live cumulative stroke mask.
+     // Repeated pointer samples must never reapply the material feather.
+     let source=stroke.mask;const gate=stroke.settings.selection;
+     if(gate?.weighted){
+       const coverage=stroke.maskCtx.getImageData(x,y,width,height),a=coverage.data;
+       for(let yy=0,i=3;yy<height;yy++)for(let xx=0;xx<width;xx++,i+=4)a[i]=Math.round(a[i]*gate.mask[(y+yy)*w+x+xx]/255);
+       tc.putImageData(coverage,x,y);source=tmp;
+     }
      ctx.globalAlpha=stroke.settings.opacity;
-     ctx.drawImage(stroke.mask,x,y,width,height,x,y,width,height);
+     ctx.drawImage(source,x,y,width,height,x,y,width,height);
      ctx.globalAlpha=1;
    }
  }
@@ -372,7 +397,7 @@ SCRIPT = r"""
    while(head<tail){
      const i=queue[head++],q=i*4,x=i%w;
      let different=false;
-     const amount=opacity*inkWeight(a,q,inkCutoff);
+     const amount=opacity*(selection?.weighted?selection.mask[i]/255:1)*inkWeight(a,q,inkCutoff);
      for(let k=0;k<3;k++){out[q+k]=glazeChannel(a[q+k],rgb[k],amount,glaze);if(out[q+k]!==a[q+k])different=true;}
      if(different)modified++;
      if(x>0)push(i-1);if(x+1<w)push(i+1);if(i>=w)push(i-w);if(i+w<w*h)push(i+w);
@@ -582,6 +607,7 @@ SCRIPT = r"""
  el("lock-alpha").addEventListener("change",toggle);
  el("ink-reserve").addEventListener("change",toggle);
  el("ink-cutoff").addEventListener("input",()=>el("ink-cutoff-label").textContent=el("ink-cutoff").value+" / 255");
+ el("material-feather").addEventListener("input",()=>el("material-feather-label").textContent=el("material-feather").value+" / 32");
  el("material-tolerance").addEventListener("input",()=>el("material-tolerance-label").textContent=el("material-tolerance").value+" / 64");
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
  for(const k of ["size","opacity","hardness","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="tolerance"?" / 64":"%"));
@@ -631,6 +657,8 @@ BODY = """
 <label class="field">Region fill tolerance <span id="tolerance-label">0 / 64</span><input id="tolerance" type="range" min="0" max="64" value="0"></label>
 <small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle or trace a closed freehand lasso, then choose brush, eraser or fill to work only inside its hard pixel boundary. A lasso closes on release and retains the previous selection if the contour is empty or exceeds 512 points. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>
 <label class="field">Material RGB tolerance <span id="material-tolerance-label">12 / 64</span><input id="material-tolerance" type="range" min="0" max="64" value="12" disabled></label>
+<label class="field">Material feather <span id="material-feather-label">0 / 32</span><input id="material-feather" type="range" min="0" max="32" value="0" disabled></label>
+<small>Feather the color range inside its RGB tolerance (0 keeps the exact hard gate). Matching colors near the tolerance limit get gradually less brush, fill or eraser coverage, never outside the existing selection. If feather exceeds tolerance, the effective feather is clamped to tolerance. Clear the selection to widen it deliberately.</small>
 <small>Choose Sample material, set tolerance, and click the visible color you want to isolate. All similar visible pixels are selected, including separate shapes, but only within any existing selection. The gold contour is a guide, not artwork. Switch to brush, fill or eraser after sampling. The mask is frozen until you change/clear the selection; a new tolerance applies on your next sample.</small>
 <p><label><input id="pressure" type="checkbox" checked> Pen pressure when available</label></p>
 <p><label><input id="previous" type="checkbox" checked> Previous onion (blue)</label></p>
