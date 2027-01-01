@@ -75,7 +75,7 @@ def _audio(project,start,end,work):
 def _raster(project,frame,pixel_format,cache):
     image=project.frame(frame,patch_cache=cache)
     if image.mode!='RGBA' or image.size!=project.size:fail('expected true native RGBA source')
-    extrema=list(image.getextrema()[3])
+    extrema=list(image.getchannel("A").getextrema())
     if pixel_format=='rgb' and extrema!=[255,255]:
         fail('RGB master refuses nonopaque source; use explicit rgba to preserve authored alpha')
     data=image.tobytes() if pixel_format=='rgba' else image.convert('RGB').tobytes()

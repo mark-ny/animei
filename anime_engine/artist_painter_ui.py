@@ -27,6 +27,7 @@ SCRIPT = r"""
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance","hardness"])el(id).disabled=!ready||busy||!!stroke;
+   el("glaze").disabled=!ready||busy||!!stroke||!(mode==="fill"||(mode==="brush"&&el("lock-alpha").checked));
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
    el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    el("download").disabled=!ready||busy||!!stroke||!changed;
@@ -237,12 +238,16 @@ SCRIPT = r"""
      // round the entire silhouette's alpha at each pointer sample.
      const image=ctx.getImageData(x,y,width,height),mask=stroke.maskCtx.getImageData(x,y,width,height).data;
      const rgb=hexRGB(stroke.settings.color);
+     let modified=false;
      for(let i=0;i<image.data.length;i+=4){
        if(!image.data[i+3]||!mask[i+3])continue;
        const amount=mask[i+3]/255*stroke.settings.opacity;
-       for(let k=0;k<3;k++)image.data[i+k]=Math.round(image.data[i+k]+(rgb[k]-image.data[i+k])*amount);
+       for(let k=0;k<3;k++){
+         const old=image.data[i+k],next=glazeChannel(old,rgb[k],amount,stroke.settings.glaze);
+         if(next!==old){image.data[i+k]=next;modified=true;}
+       }
      }
-     ctx.putImageData(image,x,y);
+     if(modified){stroke.didRecolor=true;ctx.putImageData(image,x,y);}
    }else if(stroke.settings.mode==="eraser"){
      // Explicit straight-alpha multiplication makes partial erasure a single
      // coverage operation; canvas backends can otherwise differ when applying
@@ -257,7 +262,22 @@ SCRIPT = r"""
    }
  }
  function hexRGB(color){return [1,3,5].map(i=>parseInt(color.slice(i,i+2),16));}
- function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee","lasso"])el(k).setAttribute("aria-pressed",String(k===mode));}
+ // A tonal glaze mixes the pre-action displayed RGB with a standard
+ // per-channel multiply/screen target in the encoded 8-bit RGB space.
+ // Use the original base for each cumulative stroke mask; no blend-mode
+ // state on Canvas and no repeated per-sample accumulation.
+ function currentGlaze(){
+   const v=el("glaze").value;
+   return v==="multiply"||v==="screen"?v:"normal";
+ }
+ function neutralGlaze(color,glaze){
+   return (glaze==="multiply"&&color.toLowerCase()==="#ffffff")||(glaze==="screen"&&color.toLowerCase()==="#000000");
+ }
+ function glazeChannel(base,tint,amount,glaze){
+   const target=glaze==="multiply"?base*tint/255:glaze==="screen"?255-(255-base)*(255-tint)/255:tint;
+   return Math.round(base+(target-base)*amount);
+ }
+ function select(m){if(stroke||busy)return;mode=m;for(const k of ["brush","eraser","fill","pick","marquee","lasso"])el(k).setAttribute("aria-pressed",String(k===mode));toggle();}
  // Four-connected region fill follows source color, not already-modified
  // values. A bounded queue visits each native pixel at most once: no stack
  // recursion and no allocations proportional to an untrusted input size.
@@ -269,7 +289,8 @@ SCRIPT = r"""
    const old=state(),a=old.image.data;
    if(!a[pos+3]){note("Region fill cannot paint transparent background. Use the unlocked brush for new ink.",true);return;}
    const tol=Math.max(0,Math.min(64,Math.round(Number(el("tolerance").value)||0)));
-   const seed=[a[pos],a[pos+1],a[pos+2],a[pos+3]],rgb=hexRGB(color);
+   const seed=[a[pos],a[pos+1],a[pos+2],a[pos+3]],rgb=hexRGB(color),glaze=currentGlaze();
+   if(neutralGlaze(color,glaze)){note("Neutral glaze; artwork is unchanged.");return;}
    const queue=new Int32Array(w*h),seen=new Uint8Array(w*h);
    const image=ctx.getImageData(0,0,w,h),out=image.data;
    let head=0,tail=0,modified=0;
@@ -285,11 +306,11 @@ SCRIPT = r"""
    while(head<tail){
      const i=queue[head++],q=i*4,x=i%w;
      let different=false;
-     for(let k=0;k<3;k++){out[q+k]=Math.round(a[q+k]+(rgb[k]-a[q+k])*opacity);if(out[q+k]!==a[q+k])different=true;}
+     for(let k=0;k<3;k++){out[q+k]=glazeChannel(a[q+k],rgb[k],opacity,glaze);if(out[q+k]!==a[q+k])different=true;}
      if(different)modified++;
      if(x>0)push(i-1);if(x+1<w)push(i+1);if(i>=w)push(i-w);if(i+w<w*h)push(i+w);
    }
-   if(!modified){note("Region already has this color at the chosen opacity.");return;}
+   if(!modified){note("Region is unchanged at the chosen color, blend and opacity.");return;}
    if(selection){const [l,t,r,b]=selection;ctx.putImageData(image,0,0,l,t,r-l,b-t);}
    else ctx.putImageData(image,0,0);
    remember(old);toggle();note("Recolored "+modified+" connected ink pixels; original silhouette alpha preserved.");
@@ -316,7 +337,11 @@ SCRIPT = r"""
    const lockAlpha=el("lock-alpha").checked;
    if(lockAlpha&&mode==="eraser"){note("Silhouette lock protects alpha. Turn it off to erase artwork.",true);return;}
    const rawHardness=Number(el("hardness").value),hardness=Number.isFinite(rawHardness)?Math.max(0,Math.min(100,rawHardness)):100;
-   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness}};
+   // Blend selector is intentionally inert for unlocked brush/eraser.
+   // Snapshot the effective blend mode at pointerdown like opacity/selection.
+   const glaze=lockAlpha&&mode==="brush"?currentGlaze():"normal";
+   if(neutralGlaze(color,glaze)){note("Neutral glaze; artwork is unchanged.");return;}
+   stroke={id:e.pointerId,old:state(),last:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness,glaze}};
    if(opacity<1||lockAlpha||selection||hardness<100){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
    art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();toggle();
  }
@@ -351,10 +376,12 @@ SCRIPT = r"""
    }
    if(!cancel){const p=position(e);if(p&&Math.abs(stroke.last.x-p.x)+Math.abs(stroke.last.y-p.y)>.01)segment(stroke.last,p);compositeStroke();}
    const old=stroke.old,selected=!!stroke.settings.selection;
-   const noCoverage=(selected||stroke.settings.hardness<100)&&!stroke.didComposite;stroke=null;
+   const noCoverage=(selected||stroke.settings.hardness<100)&&!stroke.didComposite;
+   const noRecolor=stroke.settings.lockAlpha&&!stroke.didRecolor;stroke=null;
    if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
    if(cancel){put(old);note("Canceled unfinished stroke.");}
    else if(noCoverage){note(selected?"Stroke did not intersect the selection; artwork unchanged.":"Soft tip covered no native pixel; artwork unchanged.");}
+   else if(noRecolor){note("Visible ink is unchanged at the chosen color, blend and opacity.");}
    else{remember(old);note("Stroke drawn on candidate artwork.");}
    toggle();
  }
@@ -483,6 +510,7 @@ SCRIPT = r"""
  for(const k of ["brush","eraser","fill","pick","marquee","lasso"])el(k).addEventListener("click",()=>select(k));
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
+ el("lock-alpha").addEventListener("change",toggle);
  el("zoom").addEventListener("change",()=>{const v=el("zoom").value;el("stage").className="stage"+(["z150","z200","z300"].includes(v)?" "+v:"");});
  for(const k of ["size","opacity","hardness","tolerance"])el(k).addEventListener("input",()=>el(k+"-label").textContent=el(k).value+(k==="size"?" px":k==="tolerance"?" / 64":"%"));
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
@@ -523,6 +551,8 @@ BODY = """
 <label class="field">Tip hardness <span id="hardness-label">100%</span><input id="hardness" type="range" min="0" max="100" value="100"></label>
 <small>Lower hardness for soft, graduated light and shadow. 100% keeps crisp ink. Brush and eraser use the same tip; region fill does not.</small>
 <p><label><input id="lock-alpha" type="checkbox"> Lock silhouette (recolor visible ink only)</label></p>
+<label class="field">Tonal glaze <select id="glaze" disabled><option value="normal" selected>Normal color</option><option value="multiply">Multiply · shadow</option><option value="screen">Screen · reflected light</option></select></label>
+<small>Enabled for the locked brush and region fill only. Multiply deepens existing tones without lightening dark ink; Screen lifts color without darkening it. Use a low opacity and select a local region. Unlocking the brush or choosing eraser pauses glaze; no alpha or selection behavior changes.</small>
 <label class="field">Region fill tolerance <span id="tolerance-label">0 / 64</span><input id="tolerance" type="range" min="0" max="64" value="0"></label>
 <small>Region fill recolors contiguous similar visible pixels, keeps alpha, and never paints transparent background. Lock silhouette also protects α during brush strokes; turn it off to erase. Drag a rectangle or trace a closed freehand lasso, then choose brush, eraser or fill to work only inside its hard pixel boundary. A lasso closes on release and retains the previous selection if the contour is empty or exceeds 512 points. Clear selection with Escape or its button. Whole-image seed and reopen clear the selection; undo and redo affect artwork only.</small>
 <p><label><input id="pressure" type="checkbox" checked> Pen pressure when available</label></p>

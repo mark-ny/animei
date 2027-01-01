@@ -60,6 +60,26 @@ Each editor opens with the current registered drawing as its editable raster:
   edges). Turn this off to add new ink or erase. It is an alpha protection tool,
   not a semantic character-part selection: a brush crossing two visible areas
   may recolor both.
+- For finishing existing artwork, choose **Tonal glaze**: **Normal color**
+  (unchanged default), **Multiply · shadow**, or **Screen · reflected light**.
+  The control is enabled only for the silhouette-locked brush and region
+  fill (which already preserves alpha). Multiply darkens each RGB channel
+  according to its existing tone, so a broad shadow pass cannot lighten
+  dark linework. Screen lifts existing color according to its remaining
+  channel headroom; white stays white, but black can be lifted, so clip
+  bright reflected-light passes to the intended ink. These are ordinary
+  channel-wise blend modes on Canvas's displayed 8-bit RGB, not
+  physically-based lighting, a separate paint layer or an automated
+  semantic mask. Use a low opacity, soft tip and a precise selection for
+  subtle gradients. The locked brush blends from the pre-stroke raster
+  using the existing single cumulative coverage mask, not from each
+  pointer sample's already-darkened preview. Region fill still tests the
+  original seed color and original neighbors before applying the glaze.
+  Unlocking the brush or selecting eraser pauses the retained glaze choice;
+  ordinary new ink and erasure keep their original behavior. White
+  Multiply and black Screen are neutral: these tints do not add
+  an undo entry or discard redo. Alpha, hidden RGB, selection
+  boundaries and the guarded revision workflow stay protected.
 - **Region fill** recolors only the four-connected visible region whose color
   and alpha are within the selected 0–64 channel tolerance of the picked
   pixel. At 0 only the exact displayed color matches; start with a low value
@@ -415,6 +435,107 @@ transitions; separately registered expression, neck and coat artwork
 remain unchanged. The experiment is a finishing pass, not a guarantee
 of professional character artwork, pose acting or real-time input speed.
 
+## Tonal glaze wardrobe finishing (original Rainlight exercise)
+
+The original [Rainlight](RAINLIGHT.md) scene has independent sleeve and
+scarf-tail cels with existing seam ink, broad color planes and an animated
+warm lantern. Choose its natural held interval `[92,96)` for one isolated
+finishing study, not an automatic lighting change across all poses. Paint
+a soft cool Multiply pass in the sleeve underside and elbow fold, then a
+restrained warm Screen pass on the raised interior surface. The second
+track adds a quiet scarf fold shadow and reflected edge. Keep the existing
+cuff decoration, seam drawing and silhouette. Neither mode invents new
+geometry or changes the character's path or timing.
+
+Build the original local project and select the exact shot:
+
+```sh
+python -m examples.rainlight build rainlight
+python -m anime_engine.artist_workspace build rainlight/project.json --frame 91 --frame 92 --frame 95 --frame 96 --out workspace
+```
+
+Export an Artist Workspace request for shot `rainlight`, frames 92–95, with
+these artist-chosen local registration pins (the workspace attaches the
+exact source identity):
+
+```json
+{
+  "version": 1, "shot": "rainlight", "start": 92, "end": 96,
+  "layers": [
+    {"layer": "sleeve", "pins": [
+      {"id": "shoulder-register", "point": [103,160]},
+      {"id": "fold-register", "point": [148,470]},
+      {"id": "cuff-register", "point": [373,413]}
+    ]},
+    {"layer": "scarf-tail", "pins": [
+      {"id": "central-register", "point": [205,178]},
+      {"id": "tail-register", "point": [121,330]}
+    ]}
+  ]
+}
+```
+
+Prepare the ordinary source-bound painter through Artist Pass, then
+draw each selected track and review both candidates together:
+
+```sh
+python -m anime_engine.artist_pass prepare rainlight/project.json request.json --out pass
+# Use pass/painter/index.html and download separately reviewed 01.png and 02.png to drawings/.
+python -m anime_engine.artist_pass review rainlight/project.json pass drawings --out review
+# Inspect actual native before/after frames and separately accept the exact plan.
+python -m anime_engine.artist_pass apply rainlight/project.json pass review --accept EXACT_PLAN_SHA256 --out revised
+python -m anime_engine.shot_replace verify revised
+```
+
+For an optional repeatable test-backend exercise, save these two trusted
+recipes and dispatch the same generated pointer handlers with the optional
+Node Canvas `native_handler` as in the other exercises above. The
+`glaze` key selects the actual UI mode; leaving it out uses Normal.
+
+**Sleeve recipe**
+
+```json
+[
+  {"kind":"lasso","points":[[30,75],[130,75],[197,105],[211,172],[214,253],[184,346],[177,418],[206,407],[277,389],[329,378],[353,455],[305,480],[248,513],[190,549],[112,554],[37,520],[30,400],[30,280],[30,75]]},
+  {"kind":"paint","glaze":"multiply","color":"#687caa","size":96,"hardness":12,"opacity":34,"lockAlpha":true,"points":[[70,190],[71,241],[69,294],[67,343],[66,391],[67,442],[80,473],[110,500],[145,513],[180,509],[221,489],[267,472],[314,453],[339,445]]},
+  {"kind":"paint","glaze":"multiply","color":"#436079","size":52,"hardness":9,"opacity":29,"lockAlpha":true,"points":[[157,338],[150,385],[143,407],[148,427],[160,453],[180,459],[204,453]]},
+  {"kind":"paint","glaze":"screen","color":"#ecc38d","size":96,"hardness":6,"opacity":13,"lockAlpha":true,"points":[[147,164],[151,219],[147,275],[137,327],[124,375],[123,412],[139,441],[171,447],[213,439],[252,430],[292,418],[324,406]]},
+  {"kind":"clear"}
+]
+```
+
+**Scarf-tail recipe**
+
+```json
+[
+  {"kind":"lasso","points":[[294,24],[310,24],[294,53],[263,89],[239,141],[229,194],[216,244],[188,305],[159,357],[137,405],[120,423],[93,411],[79,375],[81,329],[107,288],[139,241],[162,192],[181,140],[203,87],[230,50],[266,30],[294,24]]},
+  {"kind":"paint","glaze":"multiply","color":"#776099","size":82,"hardness":10,"opacity":27,"lockAlpha":true,"points":[[228,108],[216,141],[205,186],[195,223],[175,268],[149,307],[128,341],[113,378]]},
+  {"kind":"paint","glaze":"screen","color":"#e5a67a","size":40,"hardness":4,"opacity":12,"lockAlpha":true,"points":[[290,42],[264,77],[248,115],[239,159],[230,205],[216,248],[191,291],[166,335],[139,378],[127,402]]},
+  {"kind":"clear"}
+]
+```
+
+The identical soft-shadow recipe, run on the original sleeve with only
+the blend choice changed, makes the practical tradeoff measurable. On
+1,340 jointly changed fully opaque dark-ink pixels (original maximum RGB
+component below 80), Normal tint lightened at least one channel of all
+1,340; Multiply lightened none. At native local coordinate `[68,181]`,
+the original dark edge was `[28,46,66,255]`, Normal became
+`[54,72,101,255]`, while Multiply became `[22,38,59,255]`. The original
+edge stays dark rather than receiving a milky tint. A separate
+Screen pass can intentionally lift light when limited to its selected
+material. These observations measure an actual local rendered asset, not
+professional art acceptance or automatic room-light simulation.
+
+The composed candidate uses both Multiply and Screen. Its exact two local
+rasters (664×580 sleeve and 370×504 scarf-tail) changed 85,303
+straight-RGBA pixels: 61,941 sleeve, 23,362 scarf-tail, including 2,781
+partially transparent edge-color pixels. All 571,600 original alpha bytes,
+462,156 transparent RGB/alpha pixels, and 450,838 pixels outside the
+selected contours were identical. These are measured, lasso-bounded
+artist edits of the original drawings rather than a newly generated
+character.
+
 ## Bounds, safety, and remaining limitations
 
 The current source guard allows one to four registered standalone held-cel
@@ -454,6 +575,16 @@ the embedded source images and user-selected local Blob decoding. No network,
 external script, form action, model or cloud service is invoked. Output
 contains actual original reference art, so keep private character work
 private. Nothing is uploaded or applied automatically.
+
+Multiply and Screen reuse the existing per-pixel locked-brush and connected
+fill traversal; there is no extra full-size layer or semantic model.
+The blend targets for base byte (b) and tint byte (c) are
+`b*c/255` and `255-(255-b)*(255-c)/255`; the final byte is rounded
+after interpolation from the pre-action base by the existing stroke
+mask × opacity (or fill opacity). The previous Normal expression is
+unchanged. Browser-specific displayed RGB and antialiasing can still vary;
+the unchanged displayed-pixel restoration remains authoritative for exact
+straight-RGBA preservation.
 
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full

@@ -249,7 +249,7 @@ def _commit_frame(root,identity,header,view,index,cache,remaining,work):
     # PNG and its receipt as a single new directory or not at all.
     stage=work/'frame-stage';stage.mkdir(mode=0o700)
     image=view.frame(index,patch_cache=cache)
-    raw=_rgba_hash(image);alpha=list(image.getextrema()[3])
+    raw=_rgba_hash(image);alpha=list(image.getchannel("A").getextrema())
     count=_write_png(image,stage/PNG,min(MAX_FRAME_BYTES,remaining))
     del image
     decoded=_decoded_png(stage,PNG,view.size,min(MAX_FRAME_BYTES,remaining))
@@ -372,7 +372,8 @@ class PreparedRange(PreviewRange):
             if image.format!='PNG' or image.mode!='RGBA' or image.size!=self.size or getattr(image,'n_frames',1)!=1:
                 fail('cached PNG format changed during export')
             image.load()
-            if _rgba_hash(image)!=meta['rgba_sha256'] or list(image.getextrema()[3])!=meta['alpha_extrema']:
+            if (_rgba_hash(image)!=meta['rgba_sha256'] or
+                    list(image.getchannel("A").getextrema())!=meta['alpha_extrema']):
                 fail('cached PNG pixels changed during export')
             result=image.copy()
         self._decoded_frames+=1

@@ -96,7 +96,9 @@ def _decoded_png(root, name, size, remaining):
                 fail("expected one exact-size RGBA PNG frame")
             image.load()
             pixel_hash = _rgba_hash(image)
-            alpha = list(image.getextrema()[3])
+            # Only alpha extrema are part of the receipt. RGB is still
+            # fully covered by the independent RGBA digest above.
+            alpha = list(image.getchannel("A").getextrema())
         stream.seek(0)
         digest = hashlib.sha256()
         remaining_bytes = count
@@ -246,7 +248,7 @@ def export_sequence(source, output, *, scope, start, end, transparent_canvas=Fal
         for index in range(view.frames):
             frame = view.frame(index, cache)
             expected_hash = _rgba_hash(frame)
-            expected_alpha = list(frame.getextrema()[3])
+            expected_alpha = list(frame.getchannel("A").getextrema())
             row = view.mapping(index)
             count = _write_png(frame, stage / row["file"], MAX_BYTES - total)
             del frame
@@ -312,7 +314,7 @@ def verify_sequence(source, output, *, scope, start, end, transparent_canvas=Fal
         decoded = _decoded_png(root, row["file"], view.size, MAX_BYTES-index_size-total)
         fresh = view.frame(index, cache)
         if (_rgba_hash(fresh) != decoded["rgba_sha256"] or
-                list(fresh.getextrema()[3]) != decoded["alpha_extrema"]):
+                list(fresh.getchannel("A").getextrema()) != decoded["alpha_extrema"]):
             fail("sequence PNG differs from source RGBA frame")
         del fresh
         if _canonical(stored["frames"][index]) != _canonical({**row, **decoded}):

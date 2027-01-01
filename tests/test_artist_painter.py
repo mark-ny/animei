@@ -347,9 +347,90 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    await get("draft").click();await waitDownload();const draft=download.blob;download=null;
    get("reopen").files=[draft];await get("reopen").emit("change");
    assert.match(get("selection-status").textContent,/Selection off/);assert(final.equals(pixels()));
+ }else if(mode==="glaze"){
+   // These expectations are evaluated against actual decoded Canvas pixels,
+   // not a mocked blend mode or a reimplementation of the painter.
+   const checkAlpha=(before,after)=>{for(let i=3;i<before.length;i+=4)assert.equal(after[i],before[i]);};
+   const calc=(base,tint,mode,opacity)=>base.slice(0,3).map((b,k)=>Math.round(mode==="multiply"?b*(1-opacity+opacity*tint[k]/255):b+(255-b)*tint[k]*opacity/255)).concat(base[3]);
+   assert(get("glaze").disabled,"unlocked brush must not use the glaze");
+   get("lock-alpha").checked=true;get("lock-alpha").emit("change");assert(!get("glaze").disabled);
+   get("glaze").value="multiply";get("opacity").value="50";
+   const base=rgba(10,10),ink=rgba(12,10),white=rgba(14,10);
+   // Fixed native rectangle and crossing strokes: the saturated ink, white
+   // and interior color retain exact alpha and obey channel arithmetic.
+   get("marquee").click();stroke([[7.5,8.5],[16.5,14.5]]);assert(get("glaze").disabled);
+   get("brush").click();assert(!get("glaze").disabled);
+   paint("#8090a0",5,[[5.5,10.5],[18.5,10.5]]);
+   assert.deepEqual(rgba(10,10),calc(base,[128,144,160],"multiply",.5));
+   assert.deepEqual(rgba(12,10),ink,"multiply must not lift black linework");
+   assert.deepEqual(rgba(14,10),calc(white,[128,144,160],"multiply",.5));
+   const multiplied=pixels();checkAlpha(initial,multiplied);get("undo").click();assert(initial.equals(pixels()));
+   // Freeze blend at pointerdown and do not compound retraced samples.
+   get("color").value="#8090a0";get("size").value="5";
+   pointer("pointerdown",5.5,10.5);assert(get("glaze").disabled);
+   get("glaze").value="screen";pointer("pointermove",18.5,10.5);
+   pointer("pointermove",5.5,10.5);pointer("pointermove",18.5,10.5);pointer("pointerup",18.5,10.5);
+   assert.deepEqual(rgba(10,10),calc(base,[128,144,160],"multiply",.5));
+   assert.deepEqual(rgba(12,10),ink);
+   get("undo").click();assert(initial.equals(pixels()));
+   get("redo").click();get("undo").click();assert(initial.equals(pixels()));
+   // Screen on the same source, not on an already darkened result.
+   get("glaze").value="screen";paint("#8090a0",5,[[5.5,10.5],[18.5,10.5]]);
+   const screened=pixels();checkAlpha(initial,screened);
+   assert.deepEqual(rgba(10,10),calc(base,[128,144,160],"screen",.5));
+   assert.deepEqual(rgba(14,10),white,"Screen must retain white");
+   get("undo").click();assert(initial.equals(pixels()));
+   // Identity tints cannot consume the one-stroke undo budget or erase redo.
+   const history=get("history").textContent;get("glaze").value="multiply";
+   paint("#ffffff",5,[[5.5,10.5],[18.5,10.5]]);assert.equal(get("history").textContent,history);
+   assert(initial.equals(pixels()));get("glaze").value="screen";
+   paint("#000000",5,[[5.5,10.5],[18.5,10.5]]);assert.equal(get("history").textContent,history);
+   assert(initial.equals(pixels()));
+   // Cancel a soft, selected glaze after actual interim repaint.
+   get("hardness").value="35";get("color").value="#c08020";
+   pointer("pointerdown",9.5,10.5);pointer("pointermove",14.5,10.5);
+   assert(!initial.equals(pixels()));pointer("pointercancel",14.5,10.5);
+   assert(initial.equals(pixels()));
+   // Lasso-constrained soft multiply; brush crosses neighboring ink and
+   // gaps, but only local hard-selected ink receives the tonal glaze.
+   get("lasso").click();stroke([[7,8],[17,8],[17,15],[7,15],[7,8]]);
+   get("opacity").value="60";get("glaze").value="multiply";get("hardness").value="35";
+   paint("#6080bf",8,[[5.5,11.5],[18.5,11.5],[6.5,11.5]]);
+   const soft=pixels();assert(!initial.equals(soft));checkAlpha(initial,soft);
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+     const p=(y*w+x)*4;
+     if(x<7||x>=17||y<8||y>=15||initial[p+3]===0)
+       assert.deepEqual(soft.subarray(p,p+4),initial.subarray(p,p+4));
+     else for(let k=0;k<3;k++)assert(soft[p+k]<=initial[p+k]);
+   }
+   get("undo").click();assert(initial.equals(pixels()));
+   // Region fill works even with the brush setting unlocked, but is
+   // selection- and connected-ink-bounded, with no in-place seed drift.
+   get("lock-alpha").checked=false;get("lock-alpha").emit("change");assert(get("glaze").disabled);
+   get("fill").click();assert(!get("glaze").disabled);
+   get("glaze").value="screen";get("tolerance").value="4";get("opacity").value="50";get("color").value="#104040";
+   const nearby=rgba(9,9);pointer("pointerdown",8.5,9.5);
+   const filled=pixels();checkAlpha(initial,filled);
+   assert.deepEqual(rgba(8,9),calc(base,[16,64,64],"screen",.5));
+   assert.deepEqual(rgba(9,9),calc(nearby,[16,64,64],"screen",.5));
+   assert.deepEqual(rgba(12,10),ink);assert.deepEqual(rgba(14,10),white);
+   assert.deepEqual(rgba(11,13),base,"isolated ink of identical color must not be filled");
+   assert.deepEqual(rgba(6,9),base,"fill escaped selection");
+   const marked=get("history").textContent;get("glaze").value="screen";get("color").value="#000000";
+   pointer("pointerdown",8.5,9.5);assert.equal(get("history").textContent,marked);assert(filled.equals(pixels()));
+   get("undo").click();assert(initial.equals(pixels()));get("redo").click();assert(filled.equals(pixels()));
+   // An unlocked brush and eraser are ordinary paint even when a prior
+   // multiply/screen setting is retained; do not apply that blend to new ink.
+   get("clear-selection").click();get("hardness").value="100";get("opacity").value="100";get("glaze").value="multiply";
+   paint("#ddaa77",3,[[10.5,23.5]]);
+   assert(get("glaze").disabled);assert.deepEqual(rgba(10,23),[221,170,119,255]);get("undo").click();assert(filled.equals(pixels()));
+   get("eraser").click();assert(get("glaze").disabled);get("size").value="3";stroke([[10.5,10.5]]);
+   assert.equal(rgba(10,10)[3],0);get("undo").click();assert(filled.equals(pixels()));
+   await get("draft").click();await waitDownload();const draft=download.blob;download=null;
+   get("reopen").files=[draft];await get("reopen").emit("change");assert(filled.equals(pixels()));
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
-   for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;if(row.kind==="paint")paint(row.color,row.size,row.points);
+   for(const row of recipe){get("hardness").value=String(row.hardness??100);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";if(row.kind==="paint")paint(row.color,row.size,row.points);
      else if(row.kind==="fill"){get("fill").click();get("color").value=row.color;get("tolerance").value=String(row.tolerance??0);pointer("pointerdown",...row.point);}
      else if(row.kind==="erase"){get("eraser").click();get("size").value=String(row.size);stroke(row.points);}
      else if(row.kind==="seed")get("seed-"+row.role).click();
@@ -560,6 +641,37 @@ class ArtistPainterTests(unittest.TestCase):
             for y in range(24):
                 for x in range(24):
                     if not (7<=x<17 and 8<=y<15 and (x<12 or y>=12)):
+                        self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_tonal_glaze_exact_alpha_preservation_and_guarded_revision(self):
+        self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
+        for filename in ("eye-a.png","eye-b.png"):
+            with Image.open(self.source/filename) as src: im=src.copy()
+            # Distinct ink and highlight samples plus a moat-isolated
+            # same-color island. The small region keeps connectivity exact.
+            im.putpixel((9,9),(168,103,69,255))
+            im.putpixel((12,10),(0,0,0,255));im.putpixel((14,10),(255,255,255,255))
+            for x,y in ((10,13),(12,13),(11,12),(11,14)): im.putpixel((x,y),(20,20,20,255))
+            im.save(self.source/filename)
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        self.prepare();self.build()
+        data=embedded(self.target/"01.html");seed=self.source/data["entry"]["roles"]["current"]
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"glaze")
+        with Image.open(out) as candidate,Image.open(seed) as current:
+            self.assertNotEqual(candidate.tobytes(),current.tobytes())
+            self.assertEqual(candidate.getchannel("A").tobytes(),current.getchannel("A").tobytes())
+            for y in range(24):
+                for x in range(24):
+                    if not (7<=x<17 and 8<=y<15) or current.getpixel((x,y))[3]==0:
                         self.assertEqual(candidate.getpixel((x,y)),current.getpixel((x,y)),(x,y))
         plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
         self.assertEqual(plan["changed_project_frames"],[7,8]);self.assertFalse((self.root/"revision").exists())

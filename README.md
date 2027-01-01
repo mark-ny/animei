@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.54.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.55.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.55: Emberstep full-body acting, tonal glazes, and alpha-only verification
+
+- Emberstep extends the original Rainlight character into a 6.5-second native HD full-body lantern retrieval, weighted crouch, grounded recovery step and closer expression payoff. Editable authored layers, registered grip and sole contacts, and exact native reproduction are documented in `docs/EMBERSTEP.md`. This is stylized limited animation, not studio-grade automated character art.
+- The native registered cel painter supports Normal, Multiply and Screen tonal glazes with a silhouette-locked brush or connected-region fill, retaining exact alpha, selection and guarded review. See `docs/ARTIST_PAINTER.md`. Actual browser/stylus acceptance remains unverified.
+- Native PNG/checkpoint receipt verification, lossless export and immutable-source opacity checks scan only the alpha band for extrema while preserving full RGBA and encoded-byte verification. See `docs/ALPHA_SCAN.md`. Performance gains depend on workload and hardware; no universal speed or memory claim.
 
 ## Version 0.54: original Rainlight acting, soft cel finishing, and direct RGB packing
 

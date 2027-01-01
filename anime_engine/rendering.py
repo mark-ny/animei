@@ -157,7 +157,8 @@ class PatchCache:
         if found is not None and found[0]() is source:
             self.opaque_sources.move_to_end(key)
             return found[1]
-        opaque = source.mode == "RGBA" and source.getextrema()[3] == (255, 255)
+        # Scan the actual alpha band; RGB extrema do not establish opacity.
+        opaque = source.mode == "RGBA" and source.getchannel("A").getextrema() == (255, 255)
         self.opacity_checks += 1
         self.opaque_sources[key] = (weakref.ref(source), opaque)
         self.opaque_sources.move_to_end(key)
