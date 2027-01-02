@@ -179,6 +179,41 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    get("undo").click();assert(initial.equals(pixels()));assert(!get("redo").disabled);
    get("pan").click();pointer("pointerdown",12,12);pointer("pointerup",8,5);assert(!get("redo").disabled);
    get("redo").click();assert(painted.equals(pixels()));assert.equal(get("selection-status").textContent,sel);
+ }else if(mode==="mirror"){
+   const mirror=get("mirror"),stage=get("stage"),sc=get("stage-scroll");
+   // Mirror on non-symmetric art. Sample through the display, not overlays.
+   mirror.click();assert.equal(mirror.attrs["aria-pressed"],"true");assert.equal(stage.dataset.mirrored,"true");
+   assert(initial.equals(pixels()));assert(get("download").disabled&&get("undo").disabled);
+   get("pick").click();pointer("pointerdown",w-11.5,6.5);
+   assert.equal(get("color").value,"#a56644");assert.equal(mirror.attrs["aria-pressed"],"true");
+   get("marquee").click();stroke([[w-5.2,8.1],[w-11.8,14.7]]);
+   const sel=get("selection-status").textContent;assert.equal(sel,"Protected outside [5, 12) × [8, 15)");
+   assert(initial.equals(pixels()));
+   // Selecting material and filling share the inverse native coordinates.
+   get("material").click();get("material-tolerance").value="0";pointer("pointerdown",w-8.5,10.5);
+   assert.match(get("selection-status").textContent,/Material · #a56644/);
+   get("fill").click();get("color").value="#aabbcc";get("tolerance").value="0";pointer("pointerdown",w-8.5,10.5);
+   assert.deepEqual(rgba(8,10),[170,187,204,255]);assert.deepEqual(rgba(15,10),[165,102,68,255]);
+   get("undo").click();assert(initial.equals(pixels()));
+   get("clear-selection").click();get("lasso").click();
+   stroke([[w-5.2,8.1],[w-11.8,8.1],[w-11.8,14.7],[w-5.2,14.7]]);
+   assert.match(get("selection-status").textContent,/Lasso · /);
+   get("clear-selection").click();get("marquee").click();stroke([[w-5.2,8.1],[w-11.8,14.7]]);
+   get("eraser").click();get("size").value="2";stroke([[w-8.5,10.5]]);
+   assert.equal(rgba(8,10)[3],0);assert.equal(rgba(15,10)[3],255);
+   get("undo").click();assert(initial.equals(pixels()));
+   get("brush").click();get("color").value="#2878dc";get("lock-alpha").checked=true;get("size").value="2";get("straight").checked=true;
+   pointer("pointerdown",w-4.5,10.5);pointer("pointermove",w-16.5,10.5);
+   assert(mirror.disabled);mirror.emit("click");assert.equal(stage.dataset.mirrored,"true");
+   assert(initial.equals(pixels()));pointer("pointerup",w-16.5,10.5);
+   const painted=pixels();assert.deepEqual(rgba(8,10),[40,120,220,255]);assert.deepEqual(rgba(15,10),[165,102,68,255]);
+   get("undo").click();assert(initial.equals(pixels())&&!get("redo").disabled);
+   mirror.click();assert.equal(stage.dataset.mirrored,"false");assert(!get("redo").disabled);
+   get("pan").click();sc.scrollLeft=10;pointer("pointerdown",10,10);assert(mirror.disabled);
+   mirror.emit("click");assert.equal(stage.dataset.mirrored,"false");pointer("pointercancel",8,10);
+   mirror.click();assert.equal(stage.dataset.mirrored,"true");
+   get("redo").click();assert(painted.equals(pixels()));
+   assert.equal(get("selection-status").textContent,sel);
  }else if(mode==="selection"){
    // Select a native half-open rectangle by reverse drag. Marker is on
    // independent guide raster; it must not dirty the registered artwork.
@@ -838,6 +873,8 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                 # Fit-width on a tall or narrow cel may require local scroll.
                 result=art.evaluate("""(canvas,points)=>{
                   const s=canvas.closest('.stage-scroll'),a=canvas.getBoundingClientRect(),r=s.getBoundingClientRect();
+                  const mirrored=canvas.closest('.stage').dataset.mirrored==='true';
+                  points=points.map(p=>[mirrored?canvas.width-p[0]:p[0],p[1]]);
                   const mean=points.reduce((acc,p)=>[acc[0]+p[0]/points.length,acc[1]+p[1]/points.length],[0,0]);
                   s.scrollLeft+=a.left+mean[0]*a.width/canvas.width-(r.left+r.width/2);
                   s.scrollTop+=a.top+mean[1]*a.height/canvas.height-(r.top+r.height/2);
@@ -847,7 +884,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     return [x,y];});
                 }""",points)
                 return result
-            brush_centers=[];navigation=[];straight_strokes=[]
+            brush_centers=[];navigation=[];straight_strokes=[];mirror_views=[]
             def navstate():
                 return art.evaluate("""canvas=>{
                   const s=canvas.closest('.stage-scroll'),a=canvas.getBoundingClientRect(),r=s.getBoundingClientRect();
@@ -855,13 +892,13 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                   return {left:s.scrollLeft,top:s.scrollTop,maxLeft:s.scrollWidth-s.clientWidth,maxTop:s.scrollHeight-s.clientHeight,
                     width:a.width,height:a.height,nativeWidth:canvas.width,nativeHeight:canvas.height,cx:x,cy:y,
                     anchorX:Math.max(0,Math.min(1,(x-a.left)/a.width)),anchorY:Math.max(0,Math.min(1,(y-a.top)/a.height)),
-                    originX:a.left,originY:a.top};
+                    originX:a.left,originY:a.top,mirrored:canvas.closest('.stage').dataset.mirrored==='true'};
                 }""")
             def stroke(points, stabilizer=0, keep_view=False, straight=False, cancel=False):
                 if keep_view:
                     page.locator("#stage-scroll").scroll_into_view_if_needed()
                     n=navstate()
-                    c=[[n["originX"]+p[0]*n["width"]/n["nativeWidth"],n["originY"]+p[1]*n["height"]/n["nativeHeight"]] for p in points]
+                    c=[[n["originX"]+(n["nativeWidth"]-p[0] if n["mirrored"] else p[0])*n["width"]/n["nativeWidth"],n["originY"]+p[1]*n["height"]/n["nativeHeight"]] for p in points]
                     for x,y in c:
                         assert 0<x<viewport[0] and 0<y<viewport[1]
                         assert page.evaluate("""pt=>document.elementFromPoint(...pt)?.id==='art'""",[x,y]),(x,y)
@@ -873,10 +910,17 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                 centers=[]
                 def record_center():
                     assert guide.is_visible()
-                    centers.append(page.locator("#brush-center").evaluate("""marker=>{
-                      const canvas=document.getElementById('art');
-                      return [parseFloat(marker.style.left)*canvas.width/100,parseFloat(marker.style.top)*canvas.height/100];
-                    }"""))
+                    center=page.locator("#brush-center").evaluate("""marker=>{
+                      const canvas=document.getElementById('art'),a=canvas.getBoundingClientRect(),m=marker.getBoundingClientRect();
+                      const mirrored=canvas.closest('.stage').dataset.mirrored==='true';
+                      const x=parseFloat(marker.style.left)/100,y=parseFloat(marker.style.top)/100;
+                      return {native:[x*canvas.width,y*canvas.height],
+                        screenError:[m.left+m.width/2-(a.left+(mirrored?1-x:x)*a.width),m.top+m.height/2-(a.top+y*a.height)],
+                        mirrored,transform:getComputedStyle(marker.parentElement).transform};
+                    }""")
+                    assert center["transform"]==("matrix(-1, 0, 0, 1, 0, 0)" if center["mirrored"] else "none"),center
+                    assert all(abs(v)<1.1 for v in center["screenError"]),center
+                    centers.append(center["native"])
                 if stabilizer:record_center()
                 for pt in c[1:]:
                     page.mouse.move(*pt)
@@ -891,6 +935,10 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                 elif straight:
                     assert displayed()==before,"straight preview painted before release"
                     assert not page.locator("#straight").is_enabled()
+                    assert not page.locator("#mirror").is_enabled()
+                    before_mirror=page.locator("#mirror").get_attribute("aria-pressed")
+                    page.keyboard.press("v")
+                    assert page.locator("#mirror").get_attribute("aria-pressed")==before_mirror
                     if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-straight-preview.png"),full_page=True)
                     if cancel:art.dispatch_event("pointercancel",{"pointerId":1,"isPrimary":True,"pointerType":"mouse"})
                     page.mouse.up()
@@ -916,7 +964,13 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     selections.append(msg)
                     if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-material.png"),full_page=True)
                 elif kind=="clear":click("clear-selection")
-                elif kind in ("zoom","hand"):
+                elif kind=="pick":
+                    before=displayed();hist=page.locator("#history").inner_text()
+                    click("pick");page.mouse.click(*coords([row["point"]])[0])
+                    assert page.locator("#color").input_value()==row["color"]
+                    assert page.locator("#brush").get_attribute("aria-pressed")=="true"
+                    assert displayed()==before and hist==page.locator("#history").inner_text()
+                elif kind in ("zoom","hand","mirror"):
                     before=displayed();sel=page.locator("#selection-status").inner_text();hist=page.locator("#history").inner_text()
                     enabled=[page.locator("#"+k).is_enabled() for k in ("undo","redo","download")]
                     page.locator("#stage-scroll").scroll_into_view_if_needed()
@@ -934,6 +988,28 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                             want=new[side]+new["origin"+axis]+old["anchor"+axis]*new[extent]-new["c"+axis.lower()]
                             assert abs(new[side]-min(new[maxSide],max(0,want)))<=1.1,(old,new,axis,want)
                         navigation.append({"kind":kind,"zoom":row["value"],"before":old,"after":new})
+                    elif kind=="mirror":
+                        if row.get("guides"):
+                            for id in ("previous","following","pin-guides"):control(id,True)
+                        page.locator("#stage-scroll").focus()
+                        old=navstate()
+                        # Preserve source data and the actual native guide
+                        # stores; a CSS-only transform mirrors all four.
+                        layers=page.evaluate("""()=>['art','onion','pins'].map(id=>document.getElementById(id).toDataURL())""")
+                        page.keyboard.press("v")
+                        new=navstate()
+                        assert new["mirrored"]!=old["mirrored"]
+                        assert page.locator("#mirror").get_attribute("aria-pressed")==str(new["mirrored"]).lower()
+                        transforms=page.evaluate("""()=>['art','onion','pins'].map(id=>getComputedStyle(document.getElementById(id)).transform)""")
+                        assert transforms==(["matrix(-1, 0, 0, 1, 0, 0)"]*3 if new["mirrored"] else ["none"]*3),transforms
+                        assert layers==page.evaluate("""()=>['art','onion','pins'].map(id=>document.getElementById(id).toDataURL())""")
+                        want=new["left"]+new["originX"]+(1-old["anchorX"])*new["width"]-new["cx"]
+                        assert abs(new["left"]-min(new["maxLeft"],max(0,want)))<=1.1,(old,new,want)
+                        assert new["top"]==old["top"]
+                        mirror_views.append({"before":old,"after":new,"transforms":transforms,"guide_and_art_stores_unchanged":True})
+                        if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-mirror.png"))
+                        if row.get("guides"):
+                            for id in ("previous","following","pin-guides"):control(id,False)
                     else:
                         page.locator("#stage-scroll").focus();page.keyboard.press("h")
                         assert page.locator("#pan").get_attribute("aria-pressed")=="true"
@@ -993,7 +1069,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),"viewport overflow"
             assert not errors and not external,(errors,external)
             result={"actual_browser":True,"browser":browser.version,"viewport":list(viewport),
-                    "material_selections":selections,"geometric_selections":geometric,"stabilized_brush_centers":brush_centers,"navigation":navigation,"straight_strokes":straight_strokes,"source_overlay_pixels_excluded":True,
+                    "material_selections":selections,"geometric_selections":geometric,"stabilized_brush_centers":brush_centers,"navigation":navigation,"straight_strokes":straight_strokes,"mirror_views":mirror_views,"source_overlay_pixels_excluded":True,
                     "reopened_candidate_exact_rgba":inspect is not None,"filename":name,
                     "png_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),
                     "display_rgba_sha256":hashlib.sha256(final).hexdigest(),"external_requests":0,"page_errors":0}
@@ -1487,6 +1563,59 @@ class ArtistPainterTests(unittest.TestCase):
                 for y in range(24):
                     for x in range(24):
                         if not(7<=x<17 and 8<=y<15):self.assertEqual(a.getpixel((x,y)),b.getpixel((x,y)))
+
+    def check_mirror_candidate(self,seed,out):
+        with Image.open(seed) as a,Image.open(out) as b:
+            self.assertEqual(a.getchannel("A").tobytes(),b.getchannel("A").tobytes())
+            self.assertEqual(b.getpixel((8,10)),(40,120,220,255))
+            self.assertEqual(b.getpixel((15,10)),a.getpixel((15,10)))
+            for y in range(24):
+                for x in range(24):
+                    if not(5<=x<12 and 9<=y<=11):self.assertEqual(a.getpixel((x,y)),b.getpixel((x,y)),(x,y))
+
+    def test_native_mirror_mapping_guarded_project_revision(self):
+        seed=self.stabilizer_fixture()
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"mirror")
+        self.check_mirror_candidate(seed,out)
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_mirror_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        seed=self.stabilizer_fixture()
+        line={"kind":"paint","color":"#2878dc","size":2,"lockAlpha":True,"straight":True,
+              "points":[[4.5,10.5],[16.5,10.5]]}
+        recipe=[{"kind":"zoom","value":"z300"},{"kind":"hand","delta":[-30,-30]},
+                {"kind":"mirror","guides":True},{"kind":"zoom","value":"zNative"},{"kind":"zoom","value":""},
+                {"kind":"pick","point":[11.5,6.5],"color":"#a56644"},
+                {"kind":"select","points":[[5.2,8.1],[11.8,14.7]]},
+                dict(line,straight=False,stabilizer=2),{"kind":"undo"},
+                dict(line,cancel=True),line,{"kind":"undo"},{"kind":"mirror"},
+                {"kind":"mirror"},{"kind":"redo"}]
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"{width}.png";result=chromium_recipe(self.target/"01.html",out,recipe,binary,viewport=(width,height),inspect=self.root/f"{width}-inspect")
+            self.assertEqual([r["after"]["mirrored"] for r in result["mirror_views"]],[True,False,True])
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            self.assertEqual(result["geometric_selections"],["Protected outside [5, 12) × [8, 15)"])
+            self.check_mirror_candidate(seed,out)
+        # Independent actual native export from mirrored mouse workflow,
+        # not the simulated raster alone, must clear guarded revision.
+        drawings=self.root/"browser-drawings";drawings.mkdir()
+        shutil.copyfile(self.root/"850.png",drawings/"01.png")
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"browser-review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"browser-review",self.root/"browser-revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"browser-revision")["valid"])
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

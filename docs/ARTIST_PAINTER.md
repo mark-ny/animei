@@ -52,6 +52,24 @@ Each editor opens with the current registered drawing as its editable raster:
   change whether a candidate can be saved. Zoom is locked during active
   pointer actions. Navigation works on actual desktop and narrow
   Chromium mouse layouts; physical touch/stylus behavior is not verified.
+- **Mirror view for a fresh perspective** (**V**, or its toolbar
+  button). Flip the display horizontally to check the proportions of a
+  face, pose, or silhouette without actually flipping a drawing. All
+  onion, registration, selection, straight-stroke and stabilizer guides
+  mirror with the artwork. Pointer coordinates are converted to the
+  corresponding native pixels; brush, eraser, picker, fill, and both
+  geometric and material selections still edit in the correct native
+  positions. A selection made before mirroring remains unchanged. On
+  zoomed artwork the native point near the viewport center stays
+  centered where scroll bounds allow. The Hand tool continues to pan
+  visually. Mirror is locked during a captured pointer action and
+  asynchronous download/reopen; switching it cannot add history, discard
+  redo, change export eligibility, or modify the canvas RGBA. The draft
+  and candidate download always keep the original native orientation,
+  even with mirror enabled. Surrounding project context remains the
+  unmirrored archived source, not a live composition. Actual desktop and
+  narrow Chromium mouse workflows and guarded native output were
+  verified; physical touch/stylus use is unverified.
 - Paint with a round brush or eraser, adjustable native-pixel width and opacity.
   Pen pressure varies width when the device actually supplies it. Pointer
   coordinates account for canvas display scaling. Mouse, touch and pen are
@@ -843,9 +861,11 @@ straight-RGBA preservation.
 
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
-Krita replacement. It includes simple straight-segment brush assistance and hard rectangular, freehand lasso and sampled material editing boundaries; it has
-no selection feathering, selection transforms, curve smoothing, editable vector
-paths or full-project live composition. Tests include actual generated
+Krita replacement. It includes simple straight-segment brush assistance,
+display-only horizontal mirroring, hard rectangular and freehand lasso
+boundaries, and sampled material range feathering. It has no arbitrary
+geometric selection feathering, stored-art mirror transform, selection
+transforms, editable vector paths or full-project live composition. Tests include actual generated
 event handlers with the real Node Canvas raster backend, exact untouched
 straight-RGBA checks, draft reopen, erasure, undo/redo, invalid file and
 registration rejection, actual candidate PNGs, and guarded native

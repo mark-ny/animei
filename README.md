@@ -4,7 +4,12 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.62.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.63.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.63: visible grip/release acting and mirrored artist view
+
+- Relay Release extends the original six-second Brace Step scene with registered open, curled, gripping and relaxed hand cels, localized half/closed eyelid poses, and a native close hand insert followed by a reaction shot. Original artwork source files and body timing remain intact; this is an editable limited-animation study, not full finger articulation or studio-grade character generation. See `docs/RELAY_RELEASE.md`.
+- The offline registered-cel painter adds a horizontal Mirror view for checking proportions. Art, guides and native pointer coordinates remain aligned; toggling orientation does not change pixels, history or export. Real desktop and narrow Chromium mouse workflows verified; physical stylus/touch unverified. See `docs/ARTIST_PAINTER.md`. Renderer unchanged.
 
 ## Version 0.62: guarded project and audio source identity
 
