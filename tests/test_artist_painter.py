@@ -802,6 +802,40 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    get("undo").click();assert(shifted.equals(pixels()));get("redo").click();assert(copied.equals(pixels()));
    get("material").click();pointer("pointerdown",11.5,6.5);assert(get("shift-preview").disabled);
    get("clear-selection").click();
+ }else if(mode==="reflect"){
+   const preview=action=>{
+     const before=pixels(),hist=get("history").textContent;
+     get("shift-mode").value=action;get("shift-mode").emit("input");
+     assert(get("shift-x").disabled&&get("shift-y").disabled);
+     get("shift-preview").click();assert(!get("shift-apply").disabled);
+     assert.match(get("status").textContent,/reflection geometry/);
+     assert(before.equals(pixels()));assert.equal(hist,get("history").textContent);
+   };
+   const selectRect=points=>{get("marquee").click();stroke(points);};
+   const selectLasso=points=>{get("lasso").click();stroke(points);};
+   const cancel=()=>{get("shift-cancel").click();assert(get("shift-apply").disabled);};
+   selectRect([[.1,.1],[3.8,2.8]]);
+   get("lock-alpha").checked=true;get("lock-alpha").emit("change");assert(get("shift-preview").disabled);
+   get("lock-alpha").checked=false;get("lock-alpha").emit("change");
+   preview("flip-x");cancel();assert(initial.equals(pixels()));assert(get("download").disabled);
+   preview("flip-x");await get("shift-apply").click();assert.match(get("status").textContent,/Reflected 2/);
+   const horizontal=pixels();assert.equal(rgba(3,1)[3],1);assert.equal(rgba(2,1)[3],13);
+   get("undo").click();assert(initial.equals(pixels()));
+   selectRect([[.1,.1],[3.8,2.8]]);preview("flip-x");cancel();assert(!get("redo").disabled);
+   get("clear-selection").click();get("redo").click();assert(horizontal.equals(pixels()));
+   selectRect([[2.1,.1],[3.8,3.8]]);preview("flip-y");await get("shift-apply").click();
+   assert.match(get("status").textContent,/Reflected 2/);const vertical=pixels();
+   assert.equal(rgba(3,2)[3],1);assert.equal(rgba(2,2)[3],13);
+   get("undo").click();assert(horizontal.equals(pixels()));get("redo").click();assert(vertical.equals(pixels()));
+   selectLasso([[24.1,.1],[31.8,6.8],[24.1,6.8],[24.1,.1]]);
+   preview("flip-x");await get("shift-apply").click();assert.match(get("status").textContent,/overlaps existing/);assert(vertical.equals(pixels()));cancel();
+   selectRect([[10.1,5.1],[24.8,7.8]]);preview("flip-x");await get("shift-apply").click();assert.match(get("status").textContent,/damage registration/);assert(vertical.equals(pixels()));cancel();
+   selectRect([[25.1,1.1],[25.8,1.8]]);preview("flip-x");await get("shift-apply").click();assert.match(get("status").textContent,/unchanged/);assert(vertical.equals(pixels()));cancel();
+   selectLasso([[24.1,8.1],[31.8,8.1],[24.1,14.8],[24.1,8.1]]);
+   preview("flip-x");await get("shift-apply").click();assert.match(get("status").textContent,/Reflected 2/);
+   const final=pixels();get("undo").click();assert(vertical.equals(pixels()));get("redo").click();assert(final.equals(pixels()));
+   get("material").click();pointer("pointerdown",11.5,6.5);assert(get("shift-preview").disabled);
+   get("clear-selection").click();
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
    for(const row of recipe){get("hardness").value=String(row.hardness??100);get("stabilizer").value=String(row.stabilizer??0);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";get("ink-reserve").checked=row.inkCutoff!=null;get("ink-cutoff").value=String(row.inkCutoff??80);if(row.kind==="paint")paint(row.color,row.size,row.points);
@@ -994,9 +1028,13 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     if panel.get_attribute("open") is None:panel.locator("summary").click()
                     before=displayed();hist=page.locator("#history").inner_text()
                     enabled=[page.locator("#"+k).is_enabled() for k in ("download","undo","redo")]
-                    page.locator("#shift-x").fill(str(row["dx"]))
-                    page.locator("#shift-y").fill(str(row["dy"]))
-                    page.locator("#shift-mode").select_option("duplicate" if row.get("duplicate") else "move")
+                    flip=row.get("flip")
+                    page.locator("#shift-mode").select_option(flip or ("duplicate" if row.get("duplicate") else "move"))
+                    if flip:
+                        assert not page.locator("#shift-x").is_enabled() and not page.locator("#shift-y").is_enabled()
+                    else:
+                        page.locator("#shift-x").fill(str(row["dx"]))
+                        page.locator("#shift-y").fill(str(row["dy"]))
                     click("shift-preview")
                     assert displayed()==before and page.locator("#history").inner_text()==hist
                     assert page.locator("#shift-apply").is_enabled()
@@ -1014,7 +1052,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                             assert enabled==[page.locator("#"+k).is_enabled() for k in ("download","undo","redo")]
                             click("shift-cancel")
                         else:
-                            expect(status).to_have_text(re.compile(r"^(Moved|Duplicated) "),timeout=20000)
+                            expect(status).to_have_text(re.compile(r"^(Moved|Duplicated|Reflected) "),timeout=20000)
                             assert displayed()!=before
                             assert page.locator("#selection-status").inner_text().startswith("Selection off")
                             if row.get("history"):
@@ -1892,6 +1930,70 @@ class ArtistPainterTests(unittest.TestCase):
         project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"shift-review",self.root/"shift-revision",plan["sha256"])
         self.assertTrue(shot_replace.verify(self.root/"shift-revision")["valid"])
         self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+
+    def reflection_fixture(self):
+        for path in self.source.glob("*.png"):
+            with Image.open(path) as image:
+                expanded=Image.new("RGBA",(32,24));expanded.paste(image,(0,0))
+                expanded.putpixel((25,1),(201,58,29,255));expanded.putpixel((30,1),(33,231,61,255))
+                expanded.putpixel((25,9),(58,155,230,255));expanded.putpixel((26,10),(142,17,210,13))
+                expanded.putpixel((30,9),(31,74,220,0));expanded.putpixel((31,23),(56,77,122,0))
+                expanded.save(path)
+        return self.stabilizer_fixture()
+
+    def check_reflection(self,seed,out):
+        mapping={(3,2):(0,1),(2,2):(1,1),(30,9):(25,9),(29,10):(26,10)}
+        cleared={(0,1),(1,1),(25,9),(26,10)}
+        with Image.open(seed) as a,Image.open(out) as b:
+            self.assertEqual(b.size,(32,24))
+            for y in range(24):
+                for x in range(32):
+                    expected=a.getpixel((x,y))
+                    if (x,y) in cleared:expected=(0,0,0,0)
+                    if (x,y) in mapping:expected=a.getpixel(mapping[(x,y)])
+                    self.assertEqual(expected,b.getpixel((x,y)),(x,y))
+
+    def test_native_selection_reflection_guards_and_history(self):
+        seed=self.reflection_fixture();out=self.root/"reflection-native.png"
+        native_handler(self.target/"01.html",out,"reflect")
+        self.check_reflection(seed,out)
+
+    def test_selection_reflection_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        seed=self.reflection_fixture();old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        recipe=[
+            {"kind":"select","points":[[.1,.1],[3.8,2.8]]},
+            {"kind":"shift","flip":"flip-x","cancel":True},
+            {"kind":"shift","flip":"flip-x","history":True},
+            {"kind":"mirror"},
+            {"kind":"select","points":[[2.1,.1],[3.8,3.8]]},
+            {"kind":"shift","flip":"flip-y","history":True},
+            {"kind":"lasso","points":[[24.1,.1],[31.8,6.8],[24.1,6.8],[24.1,.1]]},
+            {"kind":"shift","flip":"flip-x","error":"overlaps existing"},
+            {"kind":"select","points":[[10.1,5.1],[24.8,7.8]]},
+            {"kind":"shift","flip":"flip-x","error":"damage registration"},
+            {"kind":"select","points":[[25.1,1.1],[25.8,1.8]]},
+            {"kind":"shift","flip":"flip-x","error":"unchanged"},
+            {"kind":"lasso","points":[[24.1,8.1],[31.8,8.1],[24.1,14.8],[24.1,8.1]]},
+            {"kind":"shift","flip":"flip-x","history":True},
+        ]
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"reflected-{width}.png"
+            result=chromium_recipe(self.target/"01.html",out,recipe,binary,viewport=(width,height),inspect=self.root/f"reflection-{width}-inspect")
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            self.check_reflection(seed,out)
+        drawings=self.root/"reflection-drawings";drawings.mkdir()
+        shutil.copyfile(self.root/"reflected-850.png",drawings/"01.png")
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"reflection-review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"reflection-review",self.root/"reflection-revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"reflection-revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"reflection-revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

@@ -50,7 +50,9 @@ SCRIPT = r"""
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
    el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.material?"Material · "+selection.material+" ±"+selection.tolerance+(selection.feather?" · feather "+selection.feather:"")+" · "+selection.count+" native pixels editable"+(selection.partial?" · "+selection.partial+" partial":"")+" · outside protected":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
    const canShift=ready&&!busy&&!stroke&&!!selection&&!selection.material&&!el("lock-alpha").checked;
-   for(const id of ["shift-x","shift-y","shift-mode","shift-preview"])el(id).disabled=!canShift;
+   for(const id of ["shift-mode","shift-preview"])el(id).disabled=!canShift;
+   const flipping=["flip-x","flip-y"].includes(el("shift-mode").value);
+   for(const id of ["shift-x","shift-y"])el(id).disabled=!canShift||flipping;
    el("shift-apply").disabled=!canShift||!shiftPreview||shiftPreview.gate!==selection;
    el("shift-cancel").disabled=!ready||busy||!!stroke||!shiftPreview;
    el("download").disabled=!ready||busy||!!stroke||!changed;
@@ -107,8 +109,24 @@ SCRIPT = r"""
      pc.strokeStyle="#ffdd5d";pc.lineWidth=1;pc.strokeRect(x,y,r-x,b-y);
    }
    if(shiftPreview&&!stroke){
-     const [l,t,r,b]=shiftPreview.gate,{dx,dy}=shiftPreview;
+     const [l,t,r,b]=shiftPreview.gate,{dx,dy,flip}=shiftPreview;
      pc.strokeStyle="#66ffdf";pc.lineWidth=1.5;pc.strokeRect(l+dx,t+dy,r-l,b-t);
+     if(flip){
+       // Midline and reflected lasso outline are display-only geometry.
+       // Pixel indices mirror around the corresponding pixel-center axis.
+       pc.beginPath();
+       if(flip==="flip-x"){pc.moveTo((l+r)/2,t);pc.lineTo((l+r)/2,b);}
+       else{pc.moveTo(l,(t+b)/2);pc.lineTo(r,(t+b)/2);}
+       pc.stroke();
+       if(shiftPreview.gate.points){
+         pc.beginPath();
+         shiftPreview.gate.points.forEach((p,i)=>{
+           const x=flip==="flip-x"?l+r-p.x:p.x,y=flip==="flip-y"?t+b-p.y:p.y;
+           if(!i)pc.moveTo(x,y);else pc.lineTo(x,y);
+         });
+         pc.closePath();pc.stroke();
+       }
+     }
    }
    // Geometry-only preview; never rasterize provisional lines onto art.
    if(stroke?.straight){
@@ -713,33 +731,37 @@ SCRIPT = r"""
      note("Reopened a local registered PNG. The previous artwork is available through Undo; no source file was changed.");
    }catch(e){note(e.message,true);}finally{if(url)URL.revokeObjectURL(url);busy=false;toggle();}
  }
- // Integer translation of visible hard-selected native pixels only.
+ // Integer translation or axis reflection of visible hard-selected native pixels only.
  // Transparent destination required; overlap is safe for a move because
  // the entire old raster is frozen before any write. The exact straight
  // bytes, including low-alpha color, travel with the copied ink.
  function shiftSettings(){
+   const action=el("shift-mode").value;
+   if(action==="flip-x"||action==="flip-y")return {gate:selection,dx:0,dy:0,duplicate:false,flip:action};
    const xs=el("shift-x").value,ys=el("shift-y").value,dx=Number(xs),dy=Number(ys);
    if(!xs.trim()||!ys.trim()||!Number.isSafeInteger(dx)||!Number.isSafeInteger(dy)||
       Math.abs(dx)>=w||Math.abs(dy)>=h||(!dx&&!dy))throw Error("Enter a nonzero whole-pixel offset smaller than the native canvas.");
-   return {gate:selection,dx,dy,duplicate:el("shift-mode").value==="duplicate"};
+   return {gate:selection,dx,dy,duplicate:action==="duplicate",flip:null};
  }
- function cancelShift(){if(!ready||busy||stroke||!shiftPreview)return;shiftPreview=null;selectionGuides();toggle();note("Canceled selection translation; artwork and history unchanged.");}
+ function cancelShift(){if(!ready||busy||stroke||!shiftPreview)return;shiftPreview=null;selectionGuides();toggle();note("Canceled selection transform; artwork and history unchanged.");}
  function previewShift(){
    if(!ready||busy||stroke||!selection||selection.material||el("lock-alpha").checked)return;
-   try{shiftPreview=shiftSettings();selectionGuides();toggle();note("Mint outline previews destination bounds only. Apply checks occupied pixels, registration and canvas edges.");}
+   try{shiftPreview=shiftSettings();selectionGuides();toggle();note(shiftPreview.flip?"Mint outline and midline preview reflection geometry only. Apply checks occupied ink and registration.":"Mint outline previews destination bounds only. Apply checks occupied pixels, registration and canvas edges.");}
    catch(e){shiftPreview=null;selectionGuides();toggle();note(e.message,true);}
  }
  async function applyShift(){
    if(!ready||busy||stroke||!shiftPreview||shiftPreview.gate!==selection||selection.material||el("lock-alpha").checked)return;
-   const {gate,dx,dy,duplicate}=shiftPreview,old=state(),[l,t,r,b]=gate;
+   const {gate,dx,dy,duplicate,flip}=shiftPreview,old=state(),[l,t,r,b]=gate;
    busy=true;toggle();
    try{
      const exact=await restoreExact(old.image.data),result=new Uint8Array(exact);
      const selected=(x,y)=>x>=l&&x<r&&y>=t&&y<b&&(!gate.mask||gate.mask[y*w+x]);
+     const targetX=x=>flip==="flip-x"?l+r-1-x:x+dx;
+     const targetY=y=>flip==="flip-y"?t+b-1-y:y+dy;
      let count=0;
      for(let y=t;y<b;y++)for(let x=l;x<r;x++){
        const p=(y*w+x)*4;if(!selected(x,y)||!exact[p+3])continue;
-       const xx=x+dx,yy=y+dy,q=(yy*w+xx)*4;
+       const xx=targetX(x),yy=targetY(y),q=(yy*w+xx)*4;
        if(xx<0||xx>=w||yy<0||yy>=h)throw Error("Translation would clip visible ink outside the native canvas.");
        if(exact[q+3]&&(duplicate||!selected(xx,yy)))throw Error("Destination overlaps existing ink. Choose a clear destination.");
        if(!duplicate)result.fill(0,p,p+4);
@@ -748,18 +770,19 @@ SCRIPT = r"""
      if(!count)throw Error("The selection contains no visible ink.");
      for(let y=t;y<b;y++)for(let x=l;x<r;x++){
        const p=(y*w+x)*4;
-       if(selected(x,y)&&exact[p+3])result.set(exact.subarray(p,p+4),((y+dy)*w+x+dx)*4);
+       if(selected(x,y)&&exact[p+3])result.set(exact.subarray(p,p+4),(targetY(y)*w+targetX(x))*4);
      }
      for(const pin of d.pins){const [x,y]=pin.point;
        for(let yy=y-1;yy<=y+1;yy++)for(let xx=x-1;xx<=x+1;xx++){
          const p=(yy*w+xx)*4+3;
-         if(exact[p]>=128&&result[p]<128)throw Error("Translation would damage registration pin "+pin.id+".");
+         if(exact[p]>=128&&result[p]<128)throw Error((flip?"Reflection":"Translation")+" would damage registration pin "+pin.id+".");
        }
      }
+     if(flip&&result.every((byte,i)=>byte===exact[i]))throw Error("Reflection would leave the selected ink unchanged.");
      const im=ctx.createImageData(w,h);im.data.set(result);
      ctx.putImageData(im,0,0);const normalized=snapshot().data;
      remember(old);origin={exact:result,normalized};selection=null;selectionGuides();
-     note((duplicate?"Duplicated ":"Moved ")+count+" visible native pixels. Selection cleared; Undo restores the previous artwork.");
+     note((flip?"Reflected ":duplicate?"Duplicated ":"Moved ")+count+" visible native pixels. Selection cleared; Undo restores the previous artwork.");
    }catch(e){note(e.message,true);}finally{busy=false;toggle();}
  }
  async function download(draft=false){
@@ -840,7 +863,7 @@ SCRIPT = r"""
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
  art.addEventListener("pointerup",e=>end(e));art.addEventListener("pointercancel",e=>end(e,true));art.addEventListener("lostpointercapture",e=>end(e,true));
  el("clear-selection").addEventListener("click",clearSelection);
- for(const id of ["shift-x","shift-y","shift-mode"])el(id).addEventListener("input",cancelShift);
+ for(const id of ["shift-x","shift-y","shift-mode"])el(id).addEventListener("input",()=>{cancelShift();toggle();});
  el("shift-preview").addEventListener("click",previewShift);
  el("shift-cancel").addEventListener("click",cancelShift);
  el("shift-apply").addEventListener("click",applyShift);
@@ -873,10 +896,10 @@ BODY = """
 <div class="stage-scroll" id="stage-scroll" tabindex="0" aria-label="Artwork viewport"><div class="rotation-shell" id="rotation-shell"><div class="stage" id="stage" data-angle="0"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas><div id="stabilizer-guide" aria-hidden="true" hidden><span id="brush-center"></span></div></div></div></div>
 <small class="muted">Hand: drag to pan the zoomed canvas. Native 1:1 shows one image pixel per CSS pixel. Mirror and 15° rotation change only the display. Rotate to a comfortable stroke angle; reset any time. Pointer actions still edit corresponding native pixels. Selection and artwork stay fixed.</small>
 <p id="selection-status" class="muted" role="status">Selection off · entire cel</p>
-<details><summary>Translate selected ink</summary>
-<p class="muted">Rectangle or lasso, silhouette lock off. Native integer offsets (right/down positive), independent of display angle or mirror. Only visible ink moves; occupied destination, clipping and registration damage are rejected.</p>
-<div class="toolbar"><label>X <input id="shift-x" aria-label="Native X offset" type="number" step="1" value="1" style="width:85px" disabled></label><label>Y <input id="shift-y" aria-label="Native Y offset" type="number" step="1" value="0" style="width:85px" disabled></label><label>Action <select id="shift-mode" disabled><option value="move">Move ink</option><option value="duplicate">Duplicate ink</option></select></label></div>
-<div class="toolbar"><button id="shift-preview" disabled>Preview bounds</button><button id="shift-apply" disabled>Apply translation</button><button id="shift-cancel" disabled>Cancel</button></div></details>
+<details><summary>Transform selected ink</summary>
+<p class="muted">Rectangle or lasso, silhouette lock off. Move/duplicate with native integer offsets (right/down positive), or flip inside the selection’s native bounding box. Independent of display angle or mirror. Only visible ink moves; occupied destination, clipping and registration damage are rejected.</p>
+<div class="toolbar"><label>X <input id="shift-x" aria-label="Native X offset" type="number" step="1" value="1" style="width:85px" disabled></label><label>Y <input id="shift-y" aria-label="Native Y offset" type="number" step="1" value="0" style="width:85px" disabled></label><label>Action <select id="shift-mode" disabled><option value="move">Move ink</option><option value="duplicate">Duplicate ink</option><option value="flip-x">Flip horizontally</option><option value="flip-y">Flip vertically</option></select></label></div>
+<div class="toolbar"><button id="shift-preview" disabled>Preview bounds</button><button id="shift-apply" disabled>Apply transform</button><button id="shift-cancel" disabled>Cancel</button></div></details>
 <div class="toolbar"><span id="history" class="muted"></span><button id="draft" disabled>Save draft PNG</button><button class="primary" id="download" disabled>Download candidate PNG</button></div>
 <p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>
 <p class="muted">Temporary session, no automatic save. Exact seeded straight RGBA is retained where displayed pixels remain unchanged. Save a draft PNG to reopen and continue painting, or download a validated candidate before closing. Paint and erase only the active raster; guides and original source remain separate. Translucent opacity applies once per entire stroke: repeated pointer samples do not repeatedly darken the stroke interior.</p></section>

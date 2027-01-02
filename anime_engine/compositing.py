@@ -151,6 +151,20 @@ def _blend_python(front, back, mode):
 
 def _opaque_rgb(src, dst, mode, np):
     """Exact opaque-backdrop specialization of the general integer equation."""
+    # Both source and backdrop opaque cancels the factor 255, so
+    # the multiply/screen numerator plus rounding is <= 65152.
+    # Cheap endpoint/midpoint probes reject ordinary mixed coverage
+    # without an allocation or full scan; a complete alpha check is
+    # still required before taking the exact uint16 specialization.
+    # Add and mixed-alpha math retain the established uint32 path.
+    if (mode != "add" and len(src) and src[0,3] == 255 and
+            src[-1,3] == 255 and src[len(src)//2,3] == 255 and
+            np.all(src[:,3] == 255)):
+        cs=src[:,:3].astype(np.uint16)
+        cb=dst[:,:3].astype(np.uint16)
+        if mode == "multiply":
+            return ((cb*cs+127)//255).astype(np.uint8)
+        return (cb+(cs*(255-cb)+127)//255).astype(np.uint8)
     sa=src[:,3:4].astype(np.uint32)
     cs=src[:,:3].astype(np.uint32)
     cb=dst[:,:3].astype(np.uint32)

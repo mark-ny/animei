@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.65.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.66.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.66: Firstlight frontal acting, selection reflection and bounded opaque blending
+
+- Firstlight is an original 5.5-second native 1080×1920/24fps silent limited-animation study, with four independently drawn head angles, 16 face/gaze drawings, a frontal planted weight shift and a hand-to-chest reaction leading to a closer expression. Actual all 132 decoded frames were reviewed. This is stylized authored 2D, not automatic studio-grade art or continuous 3D head rotation. See `docs/FIRSTLIGHT.md`.
+- The registered-cel painter supports exact native horizontal and vertical hard-selection reflections, with geometry preview, explicit apply/cancel, exact RGBA preservation, collision/registration/alpha guards, reversible history and actual desktop/narrow Chromium workflows. No automatic resampling, arbitrary rotation, or physical stylus guarantee. See `docs/ARTIST_PAINTER.md`.
+- Optional NumPy opaque-source/opaque-backdrop multiply and screen blends use a bounded uint16 specialization with exact integer parity. In one synthetic native HD grading fixture the measured median render improved 19.14s to 16.19s, with byte-identical decoded RGB/PCM and MP4; mixed-alpha paths unchanged. This does not promise a general speed or memory improvement. See `docs/OPAQUE_SOURCE_BLEND.md`.
 
 ## Version 0.65: Mothlight reaction acting, selection movement and fade-block mixing
 
