@@ -1,4 +1,4 @@
-"""Exact PCM parity of the bounded constant-gain interior fast path."""
+"""Exact PCM parity of bounded constant and variable-gain blocks."""
 from array import array
 import random
 import unittest
@@ -54,13 +54,36 @@ class BoundedAccumulationTests(unittest.TestCase):
                         mixer._accumulate(actual, values, 4, count, clip, offset, length)
                         self.assertEqual(actual, expected)
 
-    def test_constant_gain_never_calls_sample_fade(self):
+    def test_envelope_exact_parity_adjacent_fades_and_partial_blocks(self):
+        rng = random.Random(245)
+        for length, fade_in, fade_out in ((12000, 6000, 6000),
+                                            (8000, 0, 8000),
+                                            (8000, 8000, 0),
+                                            (8000, 0, 0)):
+            for channels in (1, 2):
+                for offset, count in ((0, 4096), (3905, 1000),
+                                      (5999, 2000), (length - 1, 1)):
+                    with self.subTest(length=length, fade_in=fade_in,
+                                      fade_out=fade_out, offset=offset,
+                                      channels=channels):
+                        clip = SimpleNamespace(channels=channels, gain=.19,
+                                               fade_in_samples=fade_in,
+                                               fade_out_samples=fade_out)
+                        values = array("h", (rng.randrange(-32768, 32768)
+                                             for _ in range(count * channels)))
+                        expected = [rng.random() * 65535 - 32768
+                                    for _ in range(count * 2 + 8)]
+                        actual = list(expected)
+                        scalar(expected, values, 4, count, clip, offset, length)
+                        mixer._accumulate(actual, values, 4, count, clip, offset, length)
+                        self.assertEqual(actual, expected)
+
+    def test_constant_gain_interior(self):
         clip = SimpleNamespace(channels=1, gain=.25, fade_in_samples=4,
                                fade_out_samples=4)
         result = [0.0] * 10
-        with patch.object(mixer, "_gain", side_effect=AssertionError("unnecessary fade lookup")):
-            mixer._accumulate(result, array("h", [-32768, 0, 32767]),
-                              2, 3, clip, 5, 12)
+        mixer._accumulate(result, array("h", [-32768, 0, 32767]),
+                          2, 3, clip, 5, 12)
         self.assertEqual(result, [0., 0., -8192., -8192., 0., 0.,
                                   8191.75, 8191.75, 0., 0.])
 

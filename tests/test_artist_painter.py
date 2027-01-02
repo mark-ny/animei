@@ -777,6 +777,31 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    assert(initial.equals(pixels()));
    // Final exact source-guarded line candidate.
    get("size").value="2";stroke(path);assert(stable.equals(pixels()));
+ }else if(mode==="translate"){
+   const preview=(dx,dy,duplicate=false)=>{
+     const before=pixels(),hist=get("history").textContent;
+     get("shift-x").value=String(dx);get("shift-y").value=String(dy);
+     get("shift-mode").value=duplicate?"duplicate":"move";
+     get("shift-preview").click();assert(!get("shift-apply").disabled);
+     assert(before.equals(pixels()));assert.equal(hist,get("history").textContent);
+   };
+   const cancel=()=>{get("shift-cancel").click();assert(get("shift-apply").disabled);};
+   get("marquee").click();stroke([[.1,.1],[1.8,1.8]]);
+   get("lock-alpha").checked=true;get("lock-alpha").emit("change");
+   assert(get("shift-preview").disabled);
+   get("lock-alpha").checked=false;get("lock-alpha").emit("change");
+   preview(-1,0);await get("shift-apply").click();assert.match(get("status").textContent,/clip visible/);assert(initial.equals(pixels()));cancel();
+   preview(1,0);await get("shift-apply").click();assert.match(get("status").textContent,/Moved 2/);
+   const shifted=pixels();assert(!shifted.equals(initial));assert.equal(rgba(0,1)[3],0);assert.equal(rgba(1,1)[3],1);assert.equal(rgba(2,1)[3],13);
+   get("undo").click();assert(initial.equals(pixels()));
+   get("marquee").click();stroke([[.1,.1],[1.8,1.8]]);preview(5,0);cancel();
+   assert(!get("redo").disabled);assert(initial.equals(pixels()));get("redo").click();assert(shifted.equals(pixels()));
+   get("marquee").click();stroke([[1.1,.1],[2.8,1.8]]);preview(4,0,true);
+   await get("shift-apply").click();assert.match(get("status").textContent,/Duplicated 2/);
+   const copied=pixels();assert(!copied.equals(shifted));
+   get("undo").click();assert(shifted.equals(pixels()));get("redo").click();assert(copied.equals(pixels()));
+   get("material").click();pointer("pointerdown",11.5,6.5);assert(get("shift-preview").disabled);
+   get("clear-selection").click();
  }else if(mode==="recipe"){
    const recipe=JSON.parse(fs.readFileSync(recipePath,"utf8"));
    for(const row of recipe){get("hardness").value=String(row.hardness??100);get("stabilizer").value=String(row.stabilizer??0);get("opacity").value=String(row.opacity??100);get("lock-alpha").checked=!!row.lockAlpha;get("glaze").value=row.glaze??"normal";get("ink-reserve").checked=row.inkCutoff!=null;get("ink-cutoff").value=String(row.inkCutoff??80);if(row.kind==="paint")paint(row.color,row.size,row.points);
@@ -963,6 +988,38 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     msg=page.locator("#selection-status").inner_text();assert msg.startswith("Material · "),msg
                     selections.append(msg)
                     if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-material.png"),full_page=True)
+                elif kind=="shift":
+                    panel=page.locator("details").filter(has=page.locator("#shift-x"))
+                    if not panel.locator("summary").is_visible():raise AssertionError("missing translation panel")
+                    if panel.get_attribute("open") is None:panel.locator("summary").click()
+                    before=displayed();hist=page.locator("#history").inner_text()
+                    enabled=[page.locator("#"+k).is_enabled() for k in ("download","undo","redo")]
+                    page.locator("#shift-x").fill(str(row["dx"]))
+                    page.locator("#shift-y").fill(str(row["dy"]))
+                    page.locator("#shift-mode").select_option("duplicate" if row.get("duplicate") else "move")
+                    click("shift-preview")
+                    assert displayed()==before and page.locator("#history").inner_text()==hist
+                    assert page.locator("#shift-apply").is_enabled()
+                    if row.get("cancel"):
+                        click("shift-cancel")
+                        assert displayed()==before and page.locator("#history").inner_text()==hist
+                        assert enabled==[page.locator("#"+k).is_enabled() for k in ("download","undo","redo")]
+                        assert not page.locator("#shift-apply").is_enabled()
+                    else:
+                        click("shift-apply")
+                        if row.get("error"):
+                            expect(status).to_have_text(re.compile(row["error"]),timeout=20000)
+                            assert status.get_attribute("data-error")=="true"
+                            assert displayed()==before and page.locator("#history").inner_text()==hist
+                            assert enabled==[page.locator("#"+k).is_enabled() for k in ("download","undo","redo")]
+                            click("shift-cancel")
+                        else:
+                            expect(status).to_have_text(re.compile(r"^(Moved|Duplicated) "),timeout=20000)
+                            assert displayed()!=before
+                            assert page.locator("#selection-status").inner_text().startswith("Selection off")
+                            if row.get("history"):
+                                after=displayed();click("undo");assert displayed()==before
+                                click("redo");assert displayed()==after
                 elif kind=="clear":click("clear-selection")
                 elif kind=="pick":
                     before=displayed();hist=page.locator("#history").inner_text()
@@ -1784,6 +1841,57 @@ class ArtistPainterTests(unittest.TestCase):
         before,after=Project(self.project),Project(self.root/"rotation-revision/project.json")
         for frame in range(before.frames):
             self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
+
+    def test_native_translation_overlap_duplicate_and_redo(self):
+        seed=self.stabilizer_fixture();out=self.root/"translated-native.png"
+        native_handler(self.target/"01.html",out,"translate")
+        with Image.open(out) as a,Image.open(seed) as b:
+            for y in range(24):
+                for x in range(24):
+                    expected=b.getpixel((x,y))
+                    if y==1 and x==0:expected=(0,0,0,0)
+                    if y==1 and x in (1,2,5,6):expected=b.getpixel((x-(1 if x<=2 else 5),1))
+                    self.assertEqual(expected,a.getpixel((x,y)),(x,y))
+
+    def test_selection_translation_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        for path in self.source.glob("*.png"):
+            with Image.open(path) as image:
+                expanded=Image.new("RGBA",(32,24));expanded.paste(image,(0,0));expanded.save(path)
+        seed=self.stabilizer_fixture();old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        recipe=[
+            {"kind":"select","points":[[.1,.1],[1.8,1.8]]},
+            {"kind":"shift","dx":5,"dy":0,"cancel":True},
+            {"kind":"shift","dx":-1,"dy":0,"error":"clip visible"},
+            {"kind":"shift","dx":11,"dy":5,"error":"overlaps existing"},
+            {"kind":"shift","dx":5,"dy":0,"history":True},
+            {"kind":"mirror"},
+            {"kind":"lasso","points":[[4.2,.2],[7.8,.2],[7.8,2.8],[4.2,2.8],[4.2,.2]]},
+            {"kind":"shift","dx":3,"dy":0,"duplicate":True,"history":True},
+            {"kind":"select","points":[[10.2,5.2],[12.8,7.8]]},
+            {"kind":"shift","dx":16,"dy":0,"error":"damage registration"},
+        ]
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"translated-{width}.png"
+            result=chromium_recipe(self.target/"01.html",out,recipe,binary,viewport=(width,height),inspect=self.root/f"shift-{width}-inspect")
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            with Image.open(seed) as a,Image.open(out) as b:
+                self.assertEqual(b.size,(32,24))
+                for y in range(24):
+                    for x in range(32):
+                        expected=a.getpixel((x,y))
+                        if y==1 and x in (0,1):expected=(0,0,0,0)
+                        if y==1 and x in (5,6,8,9):expected=a.getpixel((x-(5 if x<8 else 8),1))
+                        self.assertEqual(expected,b.getpixel((x,y)),(x,y))
+        drawings=self.root/"shift-drawings";drawings.mkdir()
+        shutil.copyfile(self.root/"translated-850.png",drawings/"01.png")
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"shift-review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"shift-review",self.root/"shift-revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"shift-revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

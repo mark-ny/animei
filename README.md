@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.64.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.65.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.65: Mothlight reaction acting, selection movement and fade-block mixing
+
+- Mothlight is a six-second original staged reaction with braced posture, hand extension, a rising moth and a close expression change. The native 1080×1920/24fps silent study preserves the registered source, bounded camera and planted ankles. It is limited rigged animation, not automatic studio-grade character animation. See `docs/MOTHLIGHT.md`.
+- The registered-cel painter adds reversible native-pixel movement and duplication of hard selections with a candidate preview, boundary/collision/pin guards, exact RGBA preservation and single-action history. See `docs/ARTIST_PAINTER.md`.
+- The PCM mixer batches variable fade coefficients in bounded blocks without changing operation order. A fade-heavy seven-second fixture improved median wall time from 1.712s to 0.735s, with approximately 2.8% higher peak RSS and exact WAV/MP4 decoded parity in the tested project. No general performance claim. See `docs/AUDIO_MIX_FADE_BLOCKS.md`.
 
 ## Version 0.64: upright character acting, canvas rotation and faster bounded audio mixing
 

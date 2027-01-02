@@ -88,6 +88,29 @@ Each editor opens with the current registered drawing as its editable raster:
   original native dimensions and orientation; reopening does not bake the
   displayed angle into the drawing. Actual desktop and narrow Chromium
   mouse layouts verified; physical touch or stylus operation is unverified.
+- **Translate selected ink** to relocate or duplicate a detail precisely at
+  native integer offsets. Make a rectangle or freehand lasso (not a sampled
+  material mask), turn off silhouette lock, open **Translate selected ink**,
+  enter X and Y offsets (positive right/down on the native drawing), select
+  Move or Duplicate, then **Preview bounds**. A mint outline shows the
+  proposed destination, not a composited raster preview. **Apply translation**
+  moves or copies visible selected native pixels once; transparent gaps do
+  not replace destination pixels. A move can overlap its own selected ink
+  because the old drawing is frozen before writing. Any other occupied
+  destination, visible ink outside the native canvas, or removal of solid
+  registration-pin coverage is rejected before artwork/history changes.
+  The destination uses exact straight RGBA including low-alpha edge colors;
+  unchanged pixels retain exact source bytes. A moved source pixel becomes
+  transparent black. Duplicate keeps the original. No scaling, interpolation,
+  alpha blending or arbitrary affine transform is applied; the native
+  dimensions and registration remain fixed. Offsets follow native axes even
+  in mirrored or rotated display views. Cancel or Escape discards the
+  preview without changing artwork, history or redo. Painting, reselecting,
+  changing offsets/action, and enabling silhouette lock discard the pending
+  preview. Successful application clears the selection, and Undo/Redo restores
+  the raster exactly. Source files are never modified; usual candidate
+  validation and guarded project application remain mandatory. Use a
+  regular brush or eraser to resolve intentionally overlapping ink instead.
 - Paint with a round brush or eraser, adjustable native-pixel width and opacity.
   Pen pressure varies width when the device actually supplies it. Pointer
   coordinates account for canvas display scaling. Mouse, touch and pen are
@@ -882,8 +905,8 @@ layered brush system, animation timeline, deformable mesh editor or full
 Krita replacement. It includes simple straight-segment brush assistance,
 display-only horizontal mirroring and 15° view rotation, hard rectangular and freehand lasso
 boundaries, and sampled material range feathering. It has no arbitrary
-geometric selection feathering, stored-art mirror transform, selection
-transforms, editable vector paths or full-project live composition. Tests include actual generated
+geometric selection feathering, stored-art mirror transform, scaling or rotation of selected ink,
+editable vector paths or full-project live composition. Tests include actual generated
 event handlers with the real Node Canvas raster backend, exact untouched
 straight-RGBA checks, draft reopen, erasure, undo/redo, invalid file and
 registration rejection, actual candidate PNGs, and guarded native

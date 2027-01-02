@@ -179,22 +179,13 @@ def check_sources(root, clips):
             fail("audio clip changed after validation; reopen project")
 
 
-def _gain(clip, position, length):
-    level = clip.gain
-    if clip.fade_in_samples and position < clip.fade_in_samples:
-        level *= position / (clip.fade_in_samples - 1)
-    if clip.fade_out_samples and length - 1 - position < clip.fade_out_samples:
-        level *= (length - 1 - position) / (clip.fade_out_samples - 1)
-    return level
-
-
 def _accumulate(accum, values, position, count, clip, offset, length):
     """Mix one bounded PCM block, preserving the scalar binary64 equation.
 
     A wholly constant-gain block (the usual interior of a speech/SFX clip)
     does not need to call the per-sample fade function or repeat channel
     indexing. Strided list operations stay bounded by BLOCK. Fade boundary
-    blocks continue to use the existing per-sample arithmetic exactly.
+    blocks use bounded gain lists with the same arithmetic exactly.
     """
     if (offset >= clip.fade_in_samples and
             offset + count <= length - clip.fade_out_samples):
@@ -216,12 +207,43 @@ def _accumulate(accum, values, position, count, clip, offset, length):
                 a + b * gain for a, b in zip(accum[position + 1:stop:2], values[1::2])
             ]
         return
-    for i in range(count):
-        gain = _gain(clip, offset + i, length)
-        a = values[i * clip.channels] * gain
-        b = values[i * clip.channels + clip.channels - 1] * gain
-        accum[position + i * 2] += a
-        accum[position + i * 2 + 1] += b
+    # Compute only the active parts of each envelope. Preserve both the
+    # division-before-multiplication order and any previous fade-in weight;
+    # never approximate the envelope by interpolation or a recurrent sum.
+    gains = [clip.gain] * count
+    fade_in_end = min(count, clip.fade_in_samples - offset)
+    if fade_in_end > 0:
+        denominator = clip.fade_in_samples - 1
+        gains[:fade_in_end] = [
+            clip.gain * (p / denominator)
+            for p in range(offset, offset + fade_in_end)
+        ]
+    fade_out_start = max(0, length - clip.fade_out_samples - offset)
+    if fade_out_start < count:
+        denominator = clip.fade_out_samples - 1
+        gains[fade_out_start:] = [
+            gain * ((length - 1 - p) / denominator)
+            for gain, p in zip(gains[fade_out_start:],
+                               range(offset + fade_out_start, offset + count))
+        ]
+    stop = position + count * 2
+    if clip.channels == 1:
+        weighted = [value * gain for value, gain in zip(values, gains)]
+        accum[position:stop:2] = [
+            a + b for a, b in zip(accum[position:stop:2], weighted)
+        ]
+        accum[position + 1:stop:2] = [
+            a + b for a, b in zip(accum[position + 1:stop:2], weighted)
+        ]
+    else:
+        accum[position:stop:2] = [
+            a + b * gain for a, b, gain in zip(accum[position:stop:2],
+                                              values[::2], gains)
+        ]
+        accum[position + 1:stop:2] = [
+            a + b * gain for a, b, gain in zip(accum[position + 1:stop:2],
+                                              values[1::2], gains)
+        ]
 
 
 def write_mix(project, target, *, start_sample=0, end_sample=None):

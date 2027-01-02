@@ -27,6 +27,7 @@ SCRIPT = r"""
  const refs=new Map(),roles=d.entry.roles,undo=[],redo=[];
  const limit=Math.max(1,Math.min(24,Math.floor(48*1024*1024/(12*w*h))));
  let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null,selection=null,zoom="",mirrored=false,angle=0;
+ let shiftPreview=null;
  const MAX_LASSO_POINTS=512,MAX_LASSO_EDGE_CHECKS=4_000_000;
  function note(message,error=false){el("status").textContent=message;el("status").dataset.error=String(error);}
  function toggle(){
@@ -48,14 +49,18 @@ SCRIPT = r"""
    el("material-feather").disabled=el("material-tolerance").disabled;
    el("clear-selection").disabled=!ready||busy||!!stroke||!selection;
    el("selection-status").textContent=stroke?.lasso?"Tracing lasso · release to close":selection?.material?"Material · "+selection.material+" ±"+selection.tolerance+(selection.feather?" · feather "+selection.feather:"")+" · "+selection.count+" native pixels editable"+(selection.partial?" · "+selection.partial+" partial":"")+" · outside protected":selection?.mask?"Lasso · "+selection.count+" native pixels editable · outside protected":selection?"Protected outside ["+selection[0]+", "+selection[2]+") × ["+selection[1]+", "+selection[3]+")":"Selection off · entire cel";
+   const canShift=ready&&!busy&&!stroke&&!!selection&&!selection.material&&!el("lock-alpha").checked;
+   for(const id of ["shift-x","shift-y","shift-mode","shift-preview"])el(id).disabled=!canShift;
+   el("shift-apply").disabled=!canShift||!shiftPreview||shiftPreview.gate!==selection;
+   el("shift-cancel").disabled=!ready||busy||!!stroke||!shiftPreview;
    el("download").disabled=!ready||busy||!!stroke||!changed;
    el("draft").disabled=!ready||busy||!!stroke||!changed;el("reopen").disabled=!ready||busy||!!stroke;
    el("history").textContent="Undo "+undo.length+" / "+limit+" · Redo "+redo.length;
  }
  const snapshot=()=>ctx.getImageData(0,0,w,h);
  const state=()=>({image:snapshot(),origin});
- function remember(old){undo.push(old);if(undo.length>limit)undo.shift();redo.length=0;changed=true;}
- function put(s){ctx.putImageData(s.image,0,0);origin=s.origin;}
+ function remember(old){shiftPreview=null;undo.push(old);if(undo.length>limit)undo.shift();redo.length=0;changed=true;}
+ function put(s){shiftPreview=null;ctx.putImageData(s.image,0,0);origin=s.origin;selectionGuides();}
  function undoStep(){if(!ready||busy||stroke||!undo.length)return;redo.push(state());put(undo.pop());changed=true;toggle();note("Undid last paint action.");}
  function redoStep(){if(!ready||busy||stroke||!redo.length)return;undo.push(state());put(redo.pop());changed=true;toggle();note("Restored last undone action.");}
  function seed(role){
@@ -80,6 +85,7 @@ SCRIPT = r"""
    selectionGuides();
  }
  function selectionGuides(){
+   if(shiftPreview&&shiftPreview.gate!==selection)shiftPreview=null;
    pc.clearRect(0,0,w,h);
    if(el("pin-guides").checked){
      const radius=Math.max(4,Math.min(12,Math.floor(Math.min(w,h)/70)));
@@ -99,6 +105,10 @@ SCRIPT = r"""
      // selection edge or decorative outline can enter a candidate PNG.
      pc.strokeStyle="#141b25";pc.lineWidth=3;pc.strokeRect(x,y,r-x,b-y);
      pc.strokeStyle="#ffdd5d";pc.lineWidth=1;pc.strokeRect(x,y,r-x,b-y);
+   }
+   if(shiftPreview&&!stroke){
+     const [l,t,r,b]=shiftPreview.gate,{dx,dy}=shiftPreview;
+     pc.strokeStyle="#66ffdf";pc.lineWidth=1.5;pc.strokeRect(l+dx,t+dy,r-l,b-t);
    }
    // Geometry-only preview; never rasterize provisional lines onto art.
    if(stroke?.straight){
@@ -499,6 +509,7 @@ SCRIPT = r"""
      art.setPointerCapture(e.pointerId);toggle();return;
    }
    const p=position(e);if(!p)return;e.preventDefault();
+   if(shiftPreview)cancelShift();
    if(mode==="marquee"){
      stroke={id:e.pointerId,marquee:true,start:p,oldSelection:selection};
      art.setPointerCapture(e.pointerId);selectRect(p,p);toggle();return;
@@ -702,6 +713,55 @@ SCRIPT = r"""
      note("Reopened a local registered PNG. The previous artwork is available through Undo; no source file was changed.");
    }catch(e){note(e.message,true);}finally{if(url)URL.revokeObjectURL(url);busy=false;toggle();}
  }
+ // Integer translation of visible hard-selected native pixels only.
+ // Transparent destination required; overlap is safe for a move because
+ // the entire old raster is frozen before any write. The exact straight
+ // bytes, including low-alpha color, travel with the copied ink.
+ function shiftSettings(){
+   const xs=el("shift-x").value,ys=el("shift-y").value,dx=Number(xs),dy=Number(ys);
+   if(!xs.trim()||!ys.trim()||!Number.isSafeInteger(dx)||!Number.isSafeInteger(dy)||
+      Math.abs(dx)>=w||Math.abs(dy)>=h||(!dx&&!dy))throw Error("Enter a nonzero whole-pixel offset smaller than the native canvas.");
+   return {gate:selection,dx,dy,duplicate:el("shift-mode").value==="duplicate"};
+ }
+ function cancelShift(){if(!ready||busy||stroke||!shiftPreview)return;shiftPreview=null;selectionGuides();toggle();note("Canceled selection translation; artwork and history unchanged.");}
+ function previewShift(){
+   if(!ready||busy||stroke||!selection||selection.material||el("lock-alpha").checked)return;
+   try{shiftPreview=shiftSettings();selectionGuides();toggle();note("Mint outline previews destination bounds only. Apply checks occupied pixels, registration and canvas edges.");}
+   catch(e){shiftPreview=null;selectionGuides();toggle();note(e.message,true);}
+ }
+ async function applyShift(){
+   if(!ready||busy||stroke||!shiftPreview||shiftPreview.gate!==selection||selection.material||el("lock-alpha").checked)return;
+   const {gate,dx,dy,duplicate}=shiftPreview,old=state(),[l,t,r,b]=gate;
+   busy=true;toggle();
+   try{
+     const exact=await restoreExact(old.image.data),result=new Uint8Array(exact);
+     const selected=(x,y)=>x>=l&&x<r&&y>=t&&y<b&&(!gate.mask||gate.mask[y*w+x]);
+     let count=0;
+     for(let y=t;y<b;y++)for(let x=l;x<r;x++){
+       const p=(y*w+x)*4;if(!selected(x,y)||!exact[p+3])continue;
+       const xx=x+dx,yy=y+dy,q=(yy*w+xx)*4;
+       if(xx<0||xx>=w||yy<0||yy>=h)throw Error("Translation would clip visible ink outside the native canvas.");
+       if(exact[q+3]&&(duplicate||!selected(xx,yy)))throw Error("Destination overlaps existing ink. Choose a clear destination.");
+       if(!duplicate)result.fill(0,p,p+4);
+       count++;
+     }
+     if(!count)throw Error("The selection contains no visible ink.");
+     for(let y=t;y<b;y++)for(let x=l;x<r;x++){
+       const p=(y*w+x)*4;
+       if(selected(x,y)&&exact[p+3])result.set(exact.subarray(p,p+4),((y+dy)*w+x+dx)*4);
+     }
+     for(const pin of d.pins){const [x,y]=pin.point;
+       for(let yy=y-1;yy<=y+1;yy++)for(let xx=x-1;xx<=x+1;xx++){
+         const p=(yy*w+xx)*4+3;
+         if(exact[p]>=128&&result[p]<128)throw Error("Translation would damage registration pin "+pin.id+".");
+       }
+     }
+     const im=ctx.createImageData(w,h);im.data.set(result);
+     ctx.putImageData(im,0,0);const normalized=snapshot().data;
+     remember(old);origin={exact:result,normalized};selection=null;selectionGuides();
+     note((duplicate?"Duplicated ":"Moved ")+count+" visible native pixels. Selection cleared; Undo restores the previous artwork.");
+   }catch(e){note(e.message,true);}finally{busy=false;toggle();}
+ }
  async function download(draft=false){
    if(!ready||busy||stroke||!changed)return;
    busy=true;toggle();
@@ -723,7 +783,7 @@ SCRIPT = r"""
  for(const k of ["brush","eraser","fill","pick","marquee","lasso","material","pan"])el(k).addEventListener("click",()=>select(k));
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
- el("lock-alpha").addEventListener("change",toggle);
+ el("lock-alpha").addEventListener("change",()=>{if(shiftPreview)cancelShift();toggle();});
  el("straight").addEventListener("change",toggle);
  el("ink-reserve").addEventListener("change",toggle);
  el("ink-cutoff").addEventListener("input",()=>el("ink-cutoff-label").textContent=el("ink-cutoff").value+" / 255");
@@ -780,6 +840,10 @@ SCRIPT = r"""
  art.addEventListener("pointerdown",begin);art.addEventListener("pointermove",move);
  art.addEventListener("pointerup",e=>end(e));art.addEventListener("pointercancel",e=>end(e,true));art.addEventListener("lostpointercapture",e=>end(e,true));
  el("clear-selection").addEventListener("click",clearSelection);
+ for(const id of ["shift-x","shift-y","shift-mode"])el(id).addEventListener("input",cancelShift);
+ el("shift-preview").addEventListener("click",previewShift);
+ el("shift-cancel").addEventListener("click",cancelShift);
+ el("shift-apply").addEventListener("click",applyShift);
  el("undo").addEventListener("click",undoStep);el("redo").addEventListener("click",redoStep);el("download").addEventListener("click",()=>download());el("draft").addEventListener("click",()=>download(true));el("reopen").addEventListener("change",reopen);
  document.addEventListener("keydown",e=>{
    if(["INPUT","TEXTAREA","SELECT"].includes(e.target?.tagName))return;
@@ -788,7 +852,7 @@ SCRIPT = r"""
    else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&["b","e","f","i","m","l","c","h"].includes(key))select({b:"brush",e:"eraser",f:"fill",i:"pick",m:"marquee",l:"lasso",c:"material",h:"pan"}[key]);
    else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&key==="v"){e.preventDefault();if(!e.repeat)mirrorView();}
    else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&(key==="["||key==="]")){e.preventDefault();if(!e.repeat)rotateView(key==="["?-15:15);}
-   else if(key==="escape")clearSelection();
+   else if(key==="escape"){if(shiftPreview)cancelShift();else clearSelection();}
  });
  toggle();
  try{
@@ -809,6 +873,10 @@ BODY = """
 <div class="stage-scroll" id="stage-scroll" tabindex="0" aria-label="Artwork viewport"><div class="rotation-shell" id="rotation-shell"><div class="stage" id="stage" data-angle="0"><canvas id="art" aria-label="Editable native drawing"></canvas><canvas id="onion" class="overlay" aria-hidden="true"></canvas><canvas id="pins" class="overlay" aria-hidden="true"></canvas><div id="stabilizer-guide" aria-hidden="true" hidden><span id="brush-center"></span></div></div></div></div>
 <small class="muted">Hand: drag to pan the zoomed canvas. Native 1:1 shows one image pixel per CSS pixel. Mirror and 15° rotation change only the display. Rotate to a comfortable stroke angle; reset any time. Pointer actions still edit corresponding native pixels. Selection and artwork stay fixed.</small>
 <p id="selection-status" class="muted" role="status">Selection off · entire cel</p>
+<details><summary>Translate selected ink</summary>
+<p class="muted">Rectangle or lasso, silhouette lock off. Native integer offsets (right/down positive), independent of display angle or mirror. Only visible ink moves; occupied destination, clipping and registration damage are rejected.</p>
+<div class="toolbar"><label>X <input id="shift-x" aria-label="Native X offset" type="number" step="1" value="1" style="width:85px" disabled></label><label>Y <input id="shift-y" aria-label="Native Y offset" type="number" step="1" value="0" style="width:85px" disabled></label><label>Action <select id="shift-mode" disabled><option value="move">Move ink</option><option value="duplicate">Duplicate ink</option></select></label></div>
+<div class="toolbar"><button id="shift-preview" disabled>Preview bounds</button><button id="shift-apply" disabled>Apply translation</button><button id="shift-cancel" disabled>Cancel</button></div></details>
 <div class="toolbar"><span id="history" class="muted"></span><button id="draft" disabled>Save draft PNG</button><button class="primary" id="download" disabled>Download candidate PNG</button></div>
 <p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>
 <p class="muted">Temporary session, no automatic save. Exact seeded straight RGBA is retained where displayed pixels remain unchanged. Save a draft PNG to reopen and continue painting, or download a validated candidate before closing. Paint and erase only the active raster; guides and original source remain separate. Translucent opacity applies once per entire stroke: repeated pointer samples do not repeatedly darken the stroke interior.</p></section>
