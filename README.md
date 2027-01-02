@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.63.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.64.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.64: upright character acting, canvas rotation and faster bounded audio mixing
+
+- Sunbridge is an original 4.5-second courier arrival and greeting with two planted steps, an upright recognition beat, a raised palm wrist wave, and a settled stance. It uses independently authored reusable layers and local Skylatch art; native 1080×1920, 24 fps, intentionally silent. Still limited animation rather than studio-quality automatic art. See `docs/SUNBRIDGE.md`.
+- The registered-cel painter adds display-only 15-degree canvas rotation with mirror, zoom, native pointer mapping and panning. Rotation does not resample the exported native pixels or create history edits. See `docs/ARTIST_PAINTER.md`.
+- A bounded constant-gain PCM block path reduces redundant per-sample calls without changing scalar mixing order, fade boundaries, or source guards. The eight-clip 45-second fixture lowered median mixing wall time from 20.204s to 11.575s; Python peak RSS increased about 2.5%. Actual native RGB/PCM and MP4 parity were verified for the test project. No universal speed or memory claim. See `docs/AUDIO_MIX_BLOCKS.md`.
 
 ## Version 0.63: visible grip/release acting and mirrored artist view
 

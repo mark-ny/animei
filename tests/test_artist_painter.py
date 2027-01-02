@@ -1077,6 +1077,138 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
             return result
         finally:browser.close()
 
+def chromium_rotation(html, out, binary, *, viewport, inspect):
+    """Actual browser orientation proof with independent CSS-transform projection."""
+    from playwright.sync_api import sync_playwright, expect
+    html,out,inspect=Path(html).resolve(),Path(out).resolve(),Path(inspect)
+    inspect.mkdir()
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path=str(binary),headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
+        try:
+            context=browser.new_context(accept_downloads=True,viewport={"width":viewport[0],"height":viewport[1]})
+            page=context.new_page();errors=[];external=[];angles=[]
+            page.on("pageerror",lambda error:errors.append(str(error)))
+            def route(req):
+                if req.request.url.startswith(("file:","data:","blob:")):req.continue_()
+                else:external.append(req.request.url);req.abort()
+            context.route("**/*",route)
+            page.goto(html.as_uri())
+            art=page.locator("#art");stage=page.locator("#stage");scroll=page.locator("#stage-scroll")
+            expect(page.locator("#status")).to_have_text(re.compile(r"^Ready\."),timeout=20000)
+            def native_layers():
+                return page.evaluate("()=>['art','onion','pins'].map(id=>document.getElementById(id).toDataURL())")
+            def pixels():return native_layers()[0]
+            def hist():return page.locator("#history").inner_text()
+            def selection():return page.locator("#selection-status").inner_text()
+            def control(id,value):
+                page.locator("#"+id).evaluate("(e,v)=>{if(e.type==='checkbox')e.checked=v;else e.value=String(v);e.dispatchEvent(new Event('change',{bubbles:true}));}",value)
+            def click(id):page.locator("#"+id).click()
+            def geometry():
+                return art.evaluate("""e=>{const a=e.getBoundingClientRect(),s=e.closest('.stage'),g=s.closest('.rotation-shell').getBoundingClientRect(),v=e.closest('.stage-scroll'),r=v.getBoundingClientRect();
+                  return {width:a.width,height:a.height,cssWidth:parseFloat(getComputedStyle(e).width),cssHeight:parseFloat(getComputedStyle(e).height),nativeWidth:e.width,nativeHeight:e.height,stage:[a.left,a.top,a.right,a.bottom],shell:[g.left,g.top,g.right,g.bottom],scroll:[v.scrollLeft,v.scrollTop],max:[v.scrollWidth-v.clientWidth,v.scrollHeight-v.clientHeight],center:[r.left+v.clientLeft+v.clientWidth/2,r.top+v.clientTop+v.clientHeight/2],angle:Number(s.dataset.angle),mirrored:s.dataset.mirrored==='true'};}""")
+            def anchor():
+                return art.evaluate("""e=>{const a=e.getBoundingClientRect(),s=e.closest('.stage'),v=e.closest('.stage-scroll'),r=v.getBoundingClientRect(),style=getComputedStyle(e),m=new DOMMatrix(getComputedStyle(s).transform==='none'?undefined:getComputedStyle(s).transform),mx=s.dataset.mirrored==='true'?-1:1;
+                  const dx=r.left+v.clientLeft+v.clientWidth/2-a.left-a.width/2,dy=r.top+v.clientTop+v.clientHeight/2-a.top-a.height/2;
+                  const bound=n=>Math.max(0,Math.min(1,n));return [bound(.5+mx*(m.a*dx+m.b*dy)/parseFloat(style.width)),bound(.5+(m.c*dx+m.d*dy)/parseFloat(style.height))];}""")
+            def check_anchor(prior):
+                error=art.evaluate("""(e,pt)=>{const a=e.getBoundingClientRect(),s=e.closest('.stage'),v=e.closest('.stage-scroll'),r=v.getBoundingClientRect(),style=getComputedStyle(e),m=new DOMMatrix(getComputedStyle(s).transform==='none'?undefined:getComputedStyle(s).transform),mx=s.dataset.mirrored==='true'?-1:1;
+                  const dx=(pt[0]-.5)*parseFloat(style.width)*mx,dy=(pt[1]-.5)*parseFloat(style.height);
+                  const wantX=v.scrollLeft+a.left+a.width/2+m.a*dx+m.c*dy-r.left-v.clientLeft-v.clientWidth/2,wantY=v.scrollTop+a.top+a.height/2+m.b*dx+m.d*dy-r.top-v.clientTop-v.clientHeight/2;
+                  return [v.scrollLeft-Math.max(0,Math.min(v.scrollWidth-v.clientWidth,wantX)),v.scrollTop-Math.max(0,Math.min(v.scrollHeight-v.clientHeight,wantY))];}""",prior)
+                assert all(abs(x)<1.1 for x in error),error
+            def screen(points, *, center=True):
+                scroll.scroll_into_view_if_needed()
+                return art.evaluate("""(e,args)=>{const [pts,center]=args,s=e.closest('.stage'),v=e.closest('.stage-scroll');
+                  function project(x,y){const a=e.getBoundingClientRect(),m=new DOMMatrix(getComputedStyle(s).transform==='none'?undefined:getComputedStyle(s).transform),style=getComputedStyle(e),mx=s.dataset.mirrored==='true'?-1:1;
+                    const dx=(x/e.width-.5)*parseFloat(style.width)*mx,dy=(y/e.height-.5)*parseFloat(style.height);
+                    return [a.left+a.width/2+m.a*dx+m.c*dy,a.top+a.height/2+m.b*dx+m.d*dy];}
+                  if(center){const r=v.getBoundingClientRect(),p=project(pts.reduce((s,p)=>s+p[0],0)/pts.length,pts.reduce((s,p)=>s+p[1],0)/pts.length);
+                    v.scrollLeft+=p[0]-r.left-v.clientLeft-v.clientWidth/2;v.scrollTop+=p[1]-r.top-v.clientTop-v.clientHeight/2;}
+                  return pts.map(p=>{const q=project(...p);if(document.elementFromPoint(...q)?.id!=='art')throw Error('Point not on visible canvas: '+q);return q;});}""",[points,center])
+            def stroke(points, *, cancel=False, lock=False):
+                xy=screen(points);page.mouse.move(*xy[0]);page.mouse.down()
+                if lock:
+                    old=stage.get_attribute("data-angle")
+                    for id in ("rotate-left","rotate-right","rotate-reset","zoom","mirror"):assert not page.locator("#"+id).is_enabled()
+                    page.keyboard.press("]");assert stage.get_attribute("data-angle")==old
+                for pt in xy[1:]:page.mouse.move(*pt)
+                if cancel:art.dispatch_event("pointercancel",{"pointerId":1,"pointerType":"mouse","isPrimary":True})
+                page.mouse.up()
+            initial=native_layers();initial_hist=hist()
+            assert not page.locator("#download").is_enabled()
+            # Exercise each orientation, including 90 and 180°, on a
+            # rectangular cel. Guides, pixels and undo remain untouched.
+            scroll.focus()
+            for k in range(1,25):
+                page.keyboard.press("]")
+                g=geometry();want=((k*15+180)%360)-180
+                assert g["angle"]==want,(g,want)
+                if want:
+                    a,b=g["stage"],g["shell"]
+                    assert all(b[i]<=a[i]+.1 for i in (0,1)) and all(a[i]<=b[i]+.1 for i in (2,3)),g
+                assert native_layers()==initial and hist()==initial_hist and not page.locator("#download").is_enabled()
+                angles.append(want)
+            # At all quarter turns and with mirror, pick from the same
+            # asymmetric native location. Use real mouse coordinate hit-testing.
+            click("rotate-left");click("rotate-left");click("rotate-left")
+            assert geometry()["angle"]==-45
+            page.locator("#zoom").select_option("zNative")
+            g=geometry();assert abs(g["cssWidth"]-g["nativeWidth"])<.01 and abs(g["cssHeight"]-g["nativeHeight"])<.01,g
+            prior=anchor();page.locator("#zoom").select_option("z300");check_anchor(prior)
+            screen([[13,11]])
+            prior=anchor();click("rotate-right");check_anchor(prior)
+            prior=anchor();click("rotate-left");check_anchor(prior)
+            prior=anchor();click("mirror");check_anchor(prior)
+            click("pick");page.mouse.click(*screen([[11.5,6.5]])[0]);assert page.locator("#color").input_value()=="#a56644"
+            # Preserve the rotation/zoom when changing tools. Guide and
+            # selection geometry remain native; try other native gates.
+            page.locator("#zoom").select_option("")
+            click("material");control("material-tolerance",0);page.mouse.click(*screen([[8.5,10.5]])[0]);assert selection().startswith("Material · #a56644")
+            click("clear-selection");click("lasso");stroke([[5.2,8.1],[11.8,8.1],[11.8,14.7],[5.2,14.7]])
+            assert selection().startswith("Lasso · ");click("clear-selection")
+            click("marquee");stroke([[5.2,8.1],[11.8,14.7]],lock=True)
+            sel=selection();assert sel=="Protected outside [5, 12) × [8, 15)",sel
+            stroke([[7,9],[9,11]],cancel=True,lock=True);assert selection()==sel
+            # Exact color replacement (not a screenshot or transformed
+            # export) with original alpha and native clipping preserved.
+            click("fill");control("color","#2878dc");control("tolerance",0)
+            page.mouse.click(*screen([[8.5,10.5]])[0]);painted=pixels();assert painted!=initial[0]
+            click("undo");assert pixels()==initial[0] and page.locator("#redo").is_enabled()
+            layers=native_layers();before=hist();click("rotate-reset")
+            assert geometry()["angle"]==0 and native_layers()==layers and hist()==before and selection()==sel and page.locator("#redo").is_enabled()
+            click("rotate-right");click("rotate-right");click("redo");assert pixels()==painted
+            # Real hand drag / cancel while rotated, with no raster history.
+            page.locator("#zoom").select_option("z300")
+            click("pan");xy=screen([[16,12]])[0];before_scroll=geometry()["scroll"]
+            page.mouse.move(*xy);page.mouse.down();page.mouse.move(xy[0]-25,xy[1]-25,steps=3)
+            assert geometry()["scroll"]!=before_scroll
+            art.dispatch_event("pointercancel",{"pointerId":1,"pointerType":"mouse","isPrimary":True});page.mouse.up()
+            assert geometry()["scroll"]==before_scroll and pixels()==painted
+            page.locator("#zoom").select_option("")
+            # Straight-stroke preview/cancel, then stabilizer overlay/cancel:
+            # both are visual only when canceled and cannot rotate mid-stroke.
+            click("brush");control("color","#ddaa44");control("size",2);control("lock-alpha",True);control("straight",True)
+            stroke([[6.5,11.5],[11.5,11.5]],cancel=True,lock=True);assert pixels()==painted
+            control("straight",False);control("stabilizer",3)
+            stroke([[6.5,11.5],[11.5,11.5]],cancel=True,lock=True);assert pixels()==painted
+            assert selection()==sel
+            scroll.scroll_into_view_if_needed();page.screenshot(path=str(inspect/"rotated-editor.png"))
+            def download(id,path):
+                with page.expect_download(timeout=20000) as event:click(id)
+                event.value.save_as(path)
+            download("download",out);draft=inspect/"draft.png";download("draft",draft)
+            page.locator("#reopen").set_input_files(draft)
+            expect(page.locator("#status")).to_have_text(re.compile(r"^Reopened"),timeout=20000)
+            assert pixels()==painted and geometry()["angle"]==30
+            reopened=inspect/"reopened.png";download("download",reopened)
+            with Image.open(reopened) as a,Image.open(out) as b:assert a.tobytes()==b.tobytes()
+            assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),"viewport overflow"
+            assert not errors and not external,(errors,external)
+            result={"browser":browser.version,"viewport":viewport,"angles":angles,"native_candidate_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),"rotation_angle":geometry()["angle"],"native_size":[g["nativeWidth"],g["nativeHeight"]],"all_guides_and_old_art_unchanged":True,"cancel_and_undo_redo_preserved":True,"reopened_candidate_exact_rgba":True,"external_requests":0,"page_errors":0}
+            (inspect/"result.json").write_text(json.dumps(result,indent=2));return result
+        finally:browser.close()
+
+
 def dump(path, doc):
     path.write_text(json.dumps(doc))
 
@@ -1616,6 +1748,42 @@ class ArtistPainterTests(unittest.TestCase):
         self.assertEqual(plan["changed_project_frames"],[7,8])
         project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"browser-review",self.root/"browser-revision",plan["sha256"])
         self.assertTrue(shot_replace.verify(self.root/"browser-revision")["valid"])
+
+    def test_rotation_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        # Rectangular asymmetric source with original hidden/edge RGB retained.
+        for path in self.source.glob("*.png"):
+            with Image.open(path) as im:
+                expanded=Image.new("RGBA",(32,24));expanded.paste(im,(0,0));expanded.save(path)
+        seed=self.stabilizer_fixture();old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"rotation-{width}.png"
+            result=chromium_rotation(self.target/"01.html",out,binary,viewport=(width,height),inspect=self.root/f"rotation-{width}-inspect")
+            self.assertEqual(len(result["angles"]),24)
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            with Image.open(seed) as a,Image.open(out) as b:
+                self.assertEqual(b.size,(32,24));self.assertEqual(a.getchannel("A").tobytes(),b.getchannel("A").tobytes())
+                self.assertEqual(b.getpixel((8,10)),(40,120,220,255))
+                for y in range(24):
+                    for x in range(32):
+                        original=a.getpixel((x,y))
+                        expected=(40,120,220,255) if 5<=x<12 and 8<=y<15 and original==(165,102,68,255) else original
+                        self.assertEqual(expected,b.getpixel((x,y)),(x,y))
+        # Both actual browser layouts must bake the same native RGBA. Guarded
+        # project revision sees only the intended two timeline exposures.
+        with Image.open(self.root/"rotation-850.png") as a,Image.open(self.root/"rotation-390.png") as b:
+            self.assertEqual(a.tobytes(),b.tobytes())
+        drawings=self.root/"rotation-drawings";drawings.mkdir();shutil.copyfile(self.root/"rotation-850.png",drawings/"01.png")
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"rotation-review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"rotation-review",self.root/"rotation-revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"rotation-revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"rotation-revision/project.json")
+        for frame in range(before.frames):
+            self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
 
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)

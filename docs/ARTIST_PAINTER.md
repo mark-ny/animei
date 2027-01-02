@@ -70,6 +70,24 @@ Each editor opens with the current registered drawing as its editable raster:
   unmirrored archived source, not a live composition. Actual desktop and
   narrow Chromium mouse workflows and guarded native output were
   verified; physical touch/stylus use is unverified.
+- **Rotate the canvas to a comfortable drawing angle** with the left/right
+  15° buttons or **[** / **]** while the viewport is focused. The angle
+  wraps through a full turn; click the angle/reset button to return to
+  0°. This is a display-only rotation for more natural inking direction,
+  not a transform applied to the actual cel. The projected rectangular
+  canvas footprint fits the selected zoom and remains scrollable; **Native
+  1:1** still means one local image pixel per CSS pixel along its own axes.
+  Mirroring and rotation combine, with all guides aligned in the same
+  view. The pointer is inverse-rotated and unmirrored before native
+  drawing, picker, fill and selection operations. The existing Hand tool
+  pans in screen axes; zoom/rotation/mirror preserve the native center
+  where scroll range permits. Existing native selections, undo/redo and
+  candidate eligibility remain unchanged when rotating. Controls and
+  keyboard rotation lock during a captured pointer action and while
+  downloading/reopening. The exported draft and candidate always keep
+  original native dimensions and orientation; reopening does not bake the
+  displayed angle into the drawing. Actual desktop and narrow Chromium
+  mouse layouts verified; physical touch or stylus operation is unverified.
 - Paint with a round brush or eraser, adjustable native-pixel width and opacity.
   Pen pressure varies width when the device actually supplies it. Pointer
   coordinates account for canvas display scaling. Mouse, touch and pen are
@@ -862,7 +880,7 @@ straight-RGBA preservation.
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
 Krita replacement. It includes simple straight-segment brush assistance,
-display-only horizontal mirroring, hard rectangular and freehand lasso
+display-only horizontal mirroring and 15° view rotation, hard rectangular and freehand lasso
 boundaries, and sampled material range feathering. It has no arbitrary
 geometric selection feathering, stored-art mirror transform, selection
 transforms, editable vector paths or full-project live composition. Tests include actual generated

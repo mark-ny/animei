@@ -188,6 +188,42 @@ def _gain(clip, position, length):
     return level
 
 
+def _accumulate(accum, values, position, count, clip, offset, length):
+    """Mix one bounded PCM block, preserving the scalar binary64 equation.
+
+    A wholly constant-gain block (the usual interior of a speech/SFX clip)
+    does not need to call the per-sample fade function or repeat channel
+    indexing. Strided list operations stay bounded by BLOCK. Fade boundary
+    blocks continue to use the existing per-sample arithmetic exactly.
+    """
+    if (offset >= clip.fade_in_samples and
+            offset + count <= length - clip.fade_out_samples):
+        stop = position + count * 2
+        gain = clip.gain
+        if clip.channels == 1:
+            weighted = [value * gain for value in values]
+            accum[position:stop:2] = [
+                a + b for a, b in zip(accum[position:stop:2], weighted)
+            ]
+            accum[position + 1:stop:2] = [
+                a + b for a, b in zip(accum[position + 1:stop:2], weighted)
+            ]
+        else:
+            accum[position:stop:2] = [
+                a + b * gain for a, b in zip(accum[position:stop:2], values[::2])
+            ]
+            accum[position + 1:stop:2] = [
+                a + b * gain for a, b in zip(accum[position + 1:stop:2], values[1::2])
+            ]
+        return
+    for i in range(count):
+        gain = _gain(clip, offset + i, length)
+        a = values[i * clip.channels] * gain
+        b = values[i * clip.channels + clip.channels - 1] * gain
+        accum[position + i * 2] += a
+        accum[position + i * 2 + 1] += b
+
+
 def write_mix(project, target, *, start_sample=0, end_sample=None):
     """Write exact stereo PCM16 timeline with bounded blocks, never whole PCM buffers.
 
@@ -246,12 +282,7 @@ def write_mix(project, target, *, start_sample=0, end_sample=None):
                         values.byteswap()
                     position = 2 * (start - base)
                     length = clip.timeline_end_sample - clip.timeline_start_sample
-                    for i in range(count):
-                        gain = _gain(clip, offset + i, length)
-                        a = values[i * clip.channels] * gain
-                        b = values[i * clip.channels + clip.channels - 1] * gain
-                        accum[position + i * 2] += a
-                        accum[position + i * 2 + 1] += b
+                    _accumulate(accum, values, position, count, clip, offset, length)
                 # Conservative gain validation means no intentional clipping;
                 # clamp only to account for rounding of signed 16-bit limits.
                 result = array("h", (max(-32768, min(32767, round(value))) for value in accum))
