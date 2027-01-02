@@ -30,7 +30,8 @@ SCRIPT = r"""
  function toggle(){
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance","hardness"])el(id).disabled=!ready||busy||!!stroke;
-   el("stabilizer").disabled=!ready||busy||!!stroke||!(mode==="brush"||mode==="eraser");
+   el("straight").disabled=!ready||busy||!!stroke||!(mode==="brush"||mode==="eraser");
+   el("stabilizer").disabled=el("straight").disabled||el("straight").checked;
    el("zoom").disabled=!ready||busy||!!stroke;
    art.dataset.tool=mode;art.dataset.panning=String(!!stroke?.pan);
    el("pressure").disabled=!ready||busy||!!stroke;
@@ -93,6 +94,14 @@ SCRIPT = r"""
      // selection edge or decorative outline can enter a candidate PNG.
      pc.strokeStyle="#141b25";pc.lineWidth=3;pc.strokeRect(x,y,r-x,b-y);
      pc.strokeStyle="#ffdd5d";pc.lineWidth=1;pc.strokeRect(x,y,r-x,b-y);
+   }
+   // Geometry-only preview; never rasterize provisional lines onto art.
+   if(stroke?.straight){
+     const {start,last}=stroke;
+     for(const [color,width] of [["#141b25",3],["#b1e6cc",1]]){
+       pc.beginPath();pc.moveTo(start.x,start.y);pc.lineTo(last.x,last.y);pc.strokeStyle=color;pc.lineWidth=width;pc.stroke();
+       pc.beginPath();pc.arc(last.x,last.y,3,0,Math.PI*2);pc.stroke();
+     }
    }
  }
  // Display-only contour of the frozen material mask. Draw only in its
@@ -483,21 +492,26 @@ SCRIPT = r"""
    if(mode==="fill"){fillRegion(p,color,opacity);return;}
    const lockAlpha=el("lock-alpha").checked;
    if(lockAlpha&&mode==="eraser"){note("Silhouette lock protects alpha. Turn it off to erase artwork.",true);return;}
-   const stabilizer=Math.max(0,Math.min(48,Math.round(Number(el("stabilizer").value)||0)));
+   const straight=el("straight").checked;
+   const stabilizer=straight?0:Math.max(0,Math.min(48,Math.round(Number(el("stabilizer").value)||0)));
    const rawHardness=Number(el("hardness").value),hardness=Number.isFinite(rawHardness)?Math.max(0,Math.min(100,rawHardness)):100;
    // Blend selector is intentionally inert for unlocked brush/eraser.
    // Snapshot the effective blend mode at pointerdown like opacity/selection.
    const glaze=lockAlpha&&mode==="brush"?currentGlaze():"normal";
    const inkCutoff=lockAlpha&&mode==="brush"?currentInkCutoff():null;
    if(neutralGlaze(color,glaze)){note("Neutral glaze; artwork is unchanged.");return;}
-   stroke={id:e.pointerId,old:state(),last:p,raw:p,settings:{mode,size,opacity,color,lockAlpha,selection,hardness,glaze,inkCutoff,stabilizer,usePressure:el("pressure").checked}};
+   stroke={id:e.pointerId,old:state(),start:p,last:p,raw:p,straight,settings:{mode,size,opacity,color,lockAlpha,selection,hardness,glaze,inkCutoff,stabilizer,usePressure:el("pressure").checked}};
    if(opacity<1||lockAlpha||selection||hardness<100){stroke.mask=document.createElement("canvas");stroke.mask.width=w;stroke.mask.height=h;stroke.maskCtx=stroke.mask.getContext("2d");stroke.dirty=null;}
-   art.setPointerCapture(e.pointerId);segment(p,p);compositeStroke();if(stabilizer)showBrushCenter(p);toggle();
+   art.setPointerCapture(e.pointerId);
+   if(straight){selectionGuides();note("Straight stroke: drag to aim; release to paint the segment.");}
+   else{segment(p,p);compositeStroke();if(stabilizer)showBrushCenter(p);}
+   toggle();
  }
  function move(e){
    if(!stroke||e.pointerId!==stroke.id)return;e.preventDefault();
    if(stroke.pan){panMove(e);return;}
    if(stroke.marquee){const p=position(e);if(p){selectRect(stroke.start,p);toggle();}return;}
+   if(stroke.straight){const p=position(e);if(p){stroke.last=p;selectionGuides();}return;}
    const points=typeof e.getCoalescedEvents==="function"?e.getCoalescedEvents():[];
    if(stroke.lasso){
      for(const point of (points.length?points:[e])){const p=position(point);if(p)addLassoPoint(p);}
@@ -534,7 +548,11 @@ SCRIPT = r"""
    }
    if(!cancel){
      const p=position(e);
-     if(stroke.settings.stabilizer){
+     if(stroke.straight){
+       // Fixed starting pressure; pointerup often reports synthetic zero.
+       // One segment, independent of intermediate/coalesced samples.
+       segment(stroke.start,{...(p||stroke.last),pressure:stroke.start.pressure});
+     }else if(stroke.settings.stabilizer){
        // Do not jump to the raw pointer on release. Only process a changed
        // final coordinate through the same tether, using last contact
        // pressure (pointerup pressure is frequently fabricated as zero).
@@ -545,9 +563,10 @@ SCRIPT = r"""
    if(stroke.settings.stabilizer)showBrushCenter(null);
    const old=stroke.old,selected=!!stroke.settings.selection;
    const noCoverage=(selected||stroke.settings.hardness<100)&&!stroke.didComposite;
-   const noRecolor=stroke.settings.lockAlpha&&!stroke.didRecolor;stroke=null;
+   const noRecolor=stroke.settings.lockAlpha&&!stroke.didRecolor;const straight=stroke.straight;stroke=null;
+   if(straight)selectionGuides();
    if(art.hasPointerCapture(e.pointerId))art.releasePointerCapture(e.pointerId);
-   if(cancel){put(old);note("Canceled unfinished stroke.");}
+   if(cancel){if(!straight)put(old);note("Canceled unfinished stroke.");}
    else if(noCoverage){note(selected?"Stroke did not intersect the selection; artwork unchanged.":"Soft tip covered no native pixel; artwork unchanged.");}
    else if(noRecolor){note("Visible ink is unchanged at the chosen color, blend and opacity.");}
    else{remember(old);note("Stroke drawn on candidate artwork.");}
@@ -679,6 +698,7 @@ SCRIPT = r"""
  for(const k of ["current","previous","following","blank"])el("seed-"+k).addEventListener("click",()=>seed(k));
  for(const k of ["previous","following","pin-guides"])el(k).addEventListener("change",guides);
  el("lock-alpha").addEventListener("change",toggle);
+ el("straight").addEventListener("change",toggle);
  el("ink-reserve").addEventListener("change",toggle);
  el("ink-cutoff").addEventListener("input",()=>el("ink-cutoff-label").textContent=el("ink-cutoff").value+" / 255");
  el("material-feather").addEventListener("input",()=>el("material-feather-label").textContent=el("material-feather").value+" / 32");
@@ -741,6 +761,8 @@ BODY = """
 <label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>
 <label class="field">Tip hardness <span id="hardness-label">100%</span><input id="hardness" type="range" min="0" max="100" value="100"></label>
 <small>Lower hardness for soft, graduated light and shadow. 100% keeps crisp ink. Brush and eraser use the same tip; region fill does not.</small>
+<p><label><input id="straight" type="checkbox"> Straight stroke</label></p>
+<small>Drag to preview a straight segment; release to ink or erase once. Width and pressure are fixed at contact. Uses the same opacity, softness, silhouette and selection protections as freehand. Stabilizer pauses while straight mode is enabled.</small>
 <label class="field">Stroke stabilizer <span id="stabilizer-label">0 px</span><input id="stabilizer" type="range" min="0" max="48" value="0"></label>
 <small>Native-pixel trailing brush for steadier contours. 0 keeps direct ink; try 4–12 px at native scale. A small ring shows the actual brush center; the pointer pulls it outside the chosen radius. Stop when the ring reaches the desired endpoint, then lift to finish without a sudden tail. Works with brush and eraser; does not affect selection or fill.</small>
 <p><label><input id="lock-alpha" type="checkbox"> Lock silhouette (recolor visible ink only)</label></p>

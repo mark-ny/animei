@@ -58,6 +58,23 @@ Each editor opens with the current registered drawing as its editable raster:
   handled by pointer events; canceled strokes restore their previous state.
   Translucent opacity is applied once per whole stroke, not per input
   sample; intentionally separate strokes may accumulate.
+- Enable **Straight stroke** for a precise edge, highlight or clean
+  mechanical contour, on either brush or eraser. Press at the starting
+  point and drag to aim; a mint centerline and endpoint circle on the
+  guide canvas show geometry only (not the final brush width or clipped
+  color). Release to commit exactly one segment. The candidate raster
+  remains untouched throughout the preview; pointer cancellation or lost
+  capture discards the guide without changing history or discarding redo.
+  A stationary click makes one round mark. Width, initial pen pressure,
+  opacity, color, hardness, selected region, silhouette lock and glaze are
+  frozen at initial contact; intermediate motion and pressure do not add
+  marks or change the segment width. A protected or neutral mark remains
+  a no-op under the ordinary guards. The full-width native segment uses
+  the existing compositing and exact straight-RGBA export rules. The
+  stabilizer is temporarily bypassed (its retained value resumes when
+  straight stroke is switched off); region fill and selection geometry
+  are unchanged. This is manual straight-line assistance, not a vector
+  path editor, pressure taper or automatic stroke correction.
 - Use **Stroke stabilizer** (0–48 native pixels, default 0) for a steadier
   outline, hair lock or cloth-fold accent. Unlike an after-the-fact blur,
   this is a spatial trailing brush: the painted center stays still while
@@ -826,7 +843,7 @@ straight-RGBA preservation.
 
 The native painter is intentionally a small brush/eraser/recolor cel tool, not a
 layered brush system, animation timeline, deformable mesh editor or full
-Krita replacement. It includes hard rectangular, freehand lasso and sampled material editing boundaries; it has
+Krita replacement. It includes simple straight-segment brush assistance and hard rectangular, freehand lasso and sampled material editing boundaries; it has
 no selection feathering, selection transforms, curve smoothing, editable vector
 paths or full-project live composition. Tests include actual generated
 event handlers with the real Node Canvas raster backend, exact untouched

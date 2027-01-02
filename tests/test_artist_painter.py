@@ -640,6 +640,49 @@ function paint(color,width,points){get("brush").click();get("color").value=color
    }
    get("undo").click();assert(old.equals(pixels()));get("stabilizer").value="0";get("redo").click();assert(stableWeighted.equals(pixels()));get("undo").click();
    paint("#2878dc",16,[[5.5,10.5],[18.5,10.5]]);assert(painted.equals(pixels()));
+ }else if(mode==="straight"){
+   const input=get("straight"),stabilizer=get("stabilizer");
+   assert(!input.checked);stabilizer.value="8";input.checked=true;input.emit("change");
+   assert(stabilizer.disabled);
+   get("marquee").click();stroke([[7.2,8.1],[16.8,14.7]]);
+   assert(input.disabled);get("brush").click();assert(!input.disabled);
+   get("lock-alpha").checked=true;get("opacity").value="100";get("color").value="#2878dc";get("size").value="2";
+   const initialGate=get("selection-status").textContent,history=get("history").textContent;
+   const guideBefore=Buffer.from(pinctx.getImageData(0,0,w,h).data);
+   pointer("pointerdown",4.5,10.5);
+   pointer("pointermove",10.5,4.5);
+   assert(initial.equals(pixels()),"straight preview altered candidate");assert(input.disabled);
+   assert(!guideBefore.equals(Buffer.from(pinctx.getImageData(0,0,w,h).data)));
+   pointer("pointercancel",10.5,4.5);
+   assert(initial.equals(pixels()));assert.equal(get("history").textContent,history);
+   assert(guideBefore.equals(Buffer.from(pinctx.getImageData(0,0,w,h).data)));
+   pointer("pointerdown",4.5,10.5);pointer("pointermove",10.5,4.5);pointer("pointermove",12.5,18.5);
+   assert(initial.equals(pixels()));
+   pointer("pointerup",20.5,10.5);
+   const finished=pixels();assert(!initial.equals(finished));assert.deepEqual(rgba(10,10),[40,120,220,255]);
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const q=(y*w+x)*4;
+     assert.equal(finished[q+3],initial[q+3]);
+     if(x<7||x>=17||y<9||y>11||initial[q+3]===0)assert.deepEqual(finished.subarray(q,q+4),initial.subarray(q,q+4));}
+   assert.equal(get("selection-status").textContent,initialGate);
+   assert(guideBefore.equals(Buffer.from(pinctx.getImageData(0,0,w,h).data)));
+   get("undo").click();assert(initial.equals(pixels()));
+   pointer("pointerdown",8.5,10.5);pointer("pointermove",15.5,14.5);pointer("pointercancel",15.5,14.5);
+   assert(!get("redo").disabled);get("redo").click();assert(finished.equals(pixels()));
+   // Fixed contact pressure and no intermediate pressure accumulation.
+   get("undo").click();
+   const pen={pointerType:"pen",pressure:.25};
+   pointer("pointerdown",4.5,10.5,pen);pointer("pointermove",12.5,14.5,{...pen,pressure:1});pointer("pointerup",20.5,10.5,{...pen,pressure:0});
+   const narrow=pixels();get("undo").click();
+   pointer("pointerdown",4.5,10.5,pen);pointer("pointerup",20.5,10.5,{...pen,pressure:0});
+   assert(narrow.equals(pixels()));get("undo").click();assert(initial.equals(pixels()));
+   get("lock-alpha").checked=false;get("eraser").click();get("opacity").value="50";get("size").value="4";
+   pointer("pointerdown",4.5,10.5);pointer("pointermove",12.5,13.5);pointer("pointermove",20.5,10.5);
+   assert(initial.equals(pixels()));pointer("pointerup",20.5,10.5);
+   assert(rgba(10,10)[3]>=127&&rgba(10,10)[3]<=128);assert.deepEqual(rgba(10,14),Array.from(initial.subarray((14*w+10)*4,(14*w+10)*4+4)));
+   get("undo").click();assert(initial.equals(pixels()));
+   get("lock-alpha").checked=true;get("brush").click();get("opacity").value="100";get("size").value="2";
+   pointer("pointerdown",4.5,10.5);pointer("pointerup",20.5,10.5);assert(finished.equals(pixels()));
+   input.checked=false;input.emit("change");assert(!stabilizer.disabled);
  }else if(mode==="stabilizer"){
    const input=get("stabilizer"),guide=get("stabilizer-guide"),center=get("brush-center");
    const brushCenter=(x,y)=>{
@@ -804,7 +847,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     return [x,y];});
                 }""",points)
                 return result
-            brush_centers=[];navigation=[]
+            brush_centers=[];navigation=[];straight_strokes=[]
             def navstate():
                 return art.evaluate("""canvas=>{
                   const s=canvas.closest('.stage-scroll'),a=canvas.getBoundingClientRect(),r=s.getBoundingClientRect();
@@ -814,7 +857,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     anchorX:Math.max(0,Math.min(1,(x-a.left)/a.width)),anchorY:Math.max(0,Math.min(1,(y-a.top)/a.height)),
                     originX:a.left,originY:a.top};
                 }""")
-            def stroke(points, stabilizer=0, keep_view=False):
+            def stroke(points, stabilizer=0, keep_view=False, straight=False, cancel=False):
                 if keep_view:
                     page.locator("#stage-scroll").scroll_into_view_if_needed()
                     n=navstate()
@@ -823,6 +866,8 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                         assert 0<x<viewport[0] and 0<y<viewport[1]
                         assert page.evaluate("""pt=>document.elementFromPoint(...pt)?.id==='art'""",[x,y]),(x,y)
                 else:c=coords(points)
+                before=displayed() if straight else None
+                hist=page.locator("#history").inner_text() if straight else None
                 page.mouse.move(*c[0]);page.mouse.down()
                 guide=page.locator("#stabilizer-guide")
                 centers=[]
@@ -843,6 +888,15 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     page.mouse.up()
                     assert before_release==displayed(),"Stabilized stroke snapped on release"
                     brush_centers.append(centers)
+                elif straight:
+                    assert displayed()==before,"straight preview painted before release"
+                    assert not page.locator("#straight").is_enabled()
+                    if inspect is not None:page.screenshot(path=str(inspect/f"{i:02d}-straight-preview.png"),full_page=True)
+                    if cancel:art.dispatch_event("pointercancel",{"pointerId":1,"isPrimary":True,"pointerType":"mouse"})
+                    page.mouse.up()
+                    if cancel:
+                        assert displayed()==before and page.locator("#history").inner_text()==hist
+                    straight_strokes.append({"cancel":cancel,"preview_unchanged":True})
                 else:page.mouse.up()
                 assert not guide.is_visible()
 
@@ -909,7 +963,8 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
                     control("glaze",row.get("glaze","normal"));control("ink-reserve",row.get("inkCutoff") is not None)
                     control("ink-cutoff",row.get("inkCutoff",80));control("hardness",row.get("hardness",100));control("stabilizer",row.get("stabilizer",0))
                     control("opacity",row.get("opacity",100));control("size",row["size"]);control("color",row["color"])
-                    stroke(row["points"],row.get("stabilizer",0),row.get("keep_view",False))
+                    control("straight",bool(row.get("straight",False)))
+                    stroke(row["points"],row.get("stabilizer",0) if not row.get("straight") else 0,row.get("keep_view",False),bool(row.get("straight",False)),bool(row.get("cancel",False)))
                 elif kind=="undo":click("undo")
                 elif kind=="redo":click("redo")
                 else:raise ValueError(f"unsupported browser recipe row: {kind}")
@@ -938,7 +993,7 @@ def chromium_recipe(html, out, recipe, binary, *, viewport=(850,1100), inspect=N
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"),"viewport overflow"
             assert not errors and not external,(errors,external)
             result={"actual_browser":True,"browser":browser.version,"viewport":list(viewport),
-                    "material_selections":selections,"geometric_selections":geometric,"stabilized_brush_centers":brush_centers,"navigation":navigation,"source_overlay_pixels_excluded":True,
+                    "material_selections":selections,"geometric_selections":geometric,"stabilized_brush_centers":brush_centers,"navigation":navigation,"straight_strokes":straight_strokes,"source_overlay_pixels_excluded":True,
                     "reopened_candidate_exact_rgba":inspect is not None,"filename":name,
                     "png_sha256":hashlib.sha256(out.read_bytes()).hexdigest(),
                     "display_rgba_sha256":hashlib.sha256(final).hexdigest(),"external_requests":0,"page_errors":0}
@@ -1358,6 +1413,42 @@ class ArtistPainterTests(unittest.TestCase):
             for actual,want in zip(centers[3:],([8.5,10.5],[16.5,10.5])):
                 self.assertTrue(all(abs(a-b)<.15 for a,b in zip(actual,want)),centers)
             self.check_stabilizer(seed,out)
+
+    def test_native_straight_stroke_contact_guarded_revision(self):
+        seed=self.stabilizer_fixture();old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        drawings=self.root/"drawings";drawings.mkdir();out=drawings/"01.png"
+        native_handler(self.target/"01.html",out,"straight")
+        with Image.open(seed) as a,Image.open(out) as b:
+            self.assertEqual(a.getchannel("A").tobytes(),b.getchannel("A").tobytes())
+            self.assertEqual(b.getpixel((10,10)),(40,120,220,255))
+            for y in range(24):
+                for x in range(24):
+                    if not(7<=x<17 and 9<=y<=11):self.assertEqual(a.getpixel((x,y)),b.getpixel((x,y)))
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"review",self.root/"revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+
+    def test_straight_stroke_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        seed=self.stabilizer_fixture()
+        line={"kind":"paint","color":"#2878dc","size":2,"lockAlpha":True,"straight":True,
+              "points":[[4.5,10.5],[10.5,4.5],[12.5,18.5],[20.5,10.5]]}
+        recipe=[{"kind":"select","points":[[7.2,8.1],[16.8,14.7]]},
+                dict(line,cancel=True),line,{"kind":"undo"},dict(line,cancel=True),{"kind":"redo"}]
+        for width,height in ((850,1100),(390,844)):
+            out=self.root/f"{width}.png";result=chromium_recipe(self.target/"01.html",out,recipe,binary,viewport=(width,height),inspect=self.root/f"{width}-inspect")
+            self.assertEqual([r["cancel"] for r in result["straight_strokes"]],[True,False,True])
+            self.assertTrue(result["reopened_candidate_exact_rgba"])
+            with Image.open(seed) as a,Image.open(out) as b:
+                self.assertEqual(a.getchannel("A").tobytes(),b.getchannel("A").tobytes())
+                self.assertEqual(b.getpixel((10,10)),(40,120,220,255))
+                for y in range(24):
+                    for x in range(24):
+                        if not(7<=x<17 and 9<=y<=11):self.assertEqual(a.getpixel((x,y)),b.getpixel((x,y)))
 
     def test_native_hand_navigation_preserves_selection_history_and_revision(self):
         seed=self.stabilizer_fixture();old={p.name:p.read_bytes() for p in self.source.iterdir()}
