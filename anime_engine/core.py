@@ -45,6 +45,15 @@ def local_file(root, name):
         fail(f"asset too large: {name}")
     return p
 
+def _source_identity(stat):
+    """Bounded local source metadata; no content digest or filesystem lock."""
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def _source_stamp(path):
+    return _source_identity(path.stat())
+
+
 def ease(curve, t):
     if curve == "hold": return 0.
     if curve == "smooth": return t*t*(3-2*t)
@@ -131,7 +140,14 @@ class Scene:
     def __init__(self,path,*,_render_compact=False):
         if type(_render_compact) is not bool:fail("render compact mode must be boolean")
         self._render_compact=_render_compact
-        self.path=Path(path).resolve();self.root=self.path.parent;d=read_json(self.path)
+        source=Path(path).absolute()
+        self.path=source.resolve();self.root=self.path.parent
+        # Capture before parsing/decoding, not a fresh stamp of already
+        # loaded (and potentially stale) source bytes just before export.
+        self._source_stamps={self.path:_source_stamp(self.path)}
+        self._source_aliases={} if source==self.path else {source:self.path}
+        d=read_json(self.path)
+        self._check_source(self.path)
         if not isinstance(d,dict) or d.get("version")!=1: fail("scene version must be 1")
         c=d["canvas"]
         self.width=integer(c["width"],"width",16,3840);self.height=integer(c["height"],"height",16,3840)
@@ -149,7 +165,7 @@ class Scene:
         affine_mode=os.environ.get("ANIMEI_AFFINE_WINDOW","0")
         if affine_mode not in ("0","1"):fail("ANIMEI_AFFINE_WINDOW must be 0 or 1")
         self._affine_window=affine_mode=="1"
-        self.audio=local_file(self.root,d["audio"]) if "audio" in d else None
+        self.audio=self._capture_source(d["audio"]) if "audio" in d else None
         self.layers=[];self.ids={}
         layers=d.get("layers",[])
         if not isinstance(layers,list) or not 1<=len(layers)<=100: fail("scene requires 1-100 layers")
@@ -157,7 +173,7 @@ class Scene:
             # Mesh geometry/texture sampling uses the actual original image
             # dimensions and nonzero hidden RGB may matter to that path.
             # Resolve all mesh sources before any affine alias is loaded.
-            self._mesh_asset_paths={local_file(self.root,entry["asset"])
+            self._mesh_asset_paths={self._capture_source(entry["asset"])
                                     for entry in layers if isinstance(entry,dict)
                                     and "mesh" in entry and "asset" in entry}
         for j,entry in enumerate(layers):
@@ -173,7 +189,9 @@ class Scene:
                 if set(entry["mouths"]) != SHAPES: fail("mouth rig needs A-H and X artwork")
                 layer["mouths"]={k:self.image(v) for k,v in entry["mouths"].items()}
                 if len({self._original_sizes[id(im)] for im in layer["mouths"].values()})>1: fail("mouth cels must have matching dimensions")
-                layer["cues"]=MouthCues(read_json(local_file(self.root,entry["cues"])))
+                cues=self._capture_source(entry["cues"])
+                layer["cues"]=MouthCues(read_json(cues))
+                self._check_source(cues)
                 layer["offset"]=number(entry.get("cue_offset",0),"cue offset",-300,300)
             if "cels" in entry:
                 if not isinstance(entry["cels"],list) or not entry["cels"] or len(entry["cels"])>1000: fail("cels require a bounded array")
@@ -246,6 +264,42 @@ class Scene:
                 l["mesh"]=Mesh(l.pop("mesh_spec"),l["asset"],self.ids,self.duration)
                 if l["mesh"].weights is not None and any(len(ch)>1 for ch in l["track"].channels.values()):fail("skinned mesh transforms follow bones; animate the bones instead")
         self.bind,_=self.world_matrices(0,rest=True)
+        self._guard_render_sources()
+
+    def _capture_source(self,name):
+        path=local_file(self.root,name)
+        stamp=_source_stamp(path)
+        old=self._source_stamps.setdefault(path,stamp)
+        if old!=stamp:
+            fail("scene dependency changed during validation; reopen scene")
+        alias=self.root/name
+        if alias!=path:
+            if self._source_aliases.setdefault(alias,path)!=path:
+                fail("scene dependency path changed during validation; reopen scene")
+        return path
+
+    def _check_source(self,path):
+        # Resolve once more so an observable retarget of an originally
+        # canonical source is also rejected (including symlink replacement).
+        try:
+            unchanged=(path.resolve(strict=True)==path and
+                       _source_stamp(path)==self._source_stamps[path])
+        except (OSError,RuntimeError):
+            unchanged=False
+        if not unchanged:
+            fail("scene dependency changed after validation; reopen scene")
+
+    def _guard_render_sources(self):
+        for path in self._source_stamps:
+            self._check_source(path)
+        for alias,path in self._source_aliases.items():
+            try:
+                unchanged=alias.resolve(strict=True)==path
+            except (OSError,RuntimeError):
+                unchanged=False
+            if not unchanged:
+                fail("scene dependency path changed after validation; reopen scene")
+
     def world_matrices(self,t,rest=False):
         locals_={l["id"]:(dict(l["track"].base) if rest else l["track"].evaluate(t)) for l in self.layers}
         if not rest:
@@ -262,13 +316,21 @@ class Scene:
         return world,opacity
 
     def image(self,name):
-        p=local_file(self.root,name)
+        p=self._capture_source(name)
         if p not in self.assets:
-            with Image.open(p) as im:
+            # Bind the decoded image to the captured open-file metadata too.
+            # This rejects a detected path replacement between stat and open.
+            with p.open("rb") as stream, Image.open(stream) as im:
+                if _source_identity(os.fstat(stream.fileno()))!=self._source_stamps[p]:
+                    fail("scene asset changed during image open; reopen scene")
                 if im.format not in ("PNG","JPEG","WEBP"): fail("unsupported sprite format")
                 n=im.width*im.height
                 if n>MAX_ASSET_PIXELS or self.total_pixels+n>MAX_TOTAL_PIXELS: fail("decoded asset pixel budget exceeded")
-                source=im.convert("RGBA");self.total_pixels+=n
+                source=im.convert("RGBA")
+                if _source_identity(os.fstat(stream.fileno()))!=self._source_stamps[p]:
+                    fail("scene asset changed during image decode; reopen scene")
+                self._check_source(p)
+                self.total_pixels+=n
                 bounds=source.getbbox(alpha_only=True)
                 original_size=source.size
                 # Rendering-only backing store: the established zero-origin

@@ -534,14 +534,15 @@ def render(scene, path, cache_mib=0):
         fail("render output must be MP4")
     if scene.width % 2 or scene.height % 2:
         fail("H.264 output needs even width and height")
-    # Ordinary direct projects and range previews share the same metadata
+    # Ordinary direct scenes, projects and range previews share metadata
     # guards. Prepared-frame exports retain their independent receipt guards.
+    from .core import Scene
     from .timeline import Project
     from .preview import PreviewRange
-    project = (scene if type(scene) is Project else scene.source_project
+    guarded = (scene if type(scene) in (Scene,Project) else scene.source_project
                if type(scene) is PreviewRange else None)
-    if project is not None:
-        project._guard_render_sources()
+    if guarded is not None:
+        guarded._guard_render_sources()
     cache = make_cache(cache_mib)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -599,13 +600,12 @@ def render(scene, path, cache_mib=0):
         reuse_stats = _encode(args, scene, cache)
         encoded = time.monotonic()
         decoded, decoded_audio = _verify_mp4(tmp, scene)
-        # Recheck a project master identity after encoding and verification.
-        # Project.audio fails if the validated source changed; never publish
-        # an MP4 after a detectable concurrent edit to the recording.
+        # Recheck the selected source closure after encoding and verification.
+        # Never publish an MP4 after an observable edit to a validated source.
         if scene.audio != recording:
             fail("audio source changed after validation")
-        if project is not None:
-            project._guard_render_sources()
+        if guarded is not None:
+            guarded._guard_render_sources()
         # Atomic publication after full verification; existing target is never replaced.
         os.link(tmp, path)
     result = dict(output=str(path), frames=scene.frames, fps=scene.fps,

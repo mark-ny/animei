@@ -8,15 +8,50 @@ import json
 
 CSS = r"""
 :root{color-scheme:dark;--bg:#111923;--panel:#192735;--line:#405665;--fg:#f1f5f6;--muted:#b6c9d1;--mint:#b1e6cc;--amber:#ffd58e}*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);margin:0;font:15px/1.48 system-ui,sans-serif}header,main{max-width:1440px;margin:auto;padding:18px clamp(12px,3vw,28px)}header{border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0 0 10px}h1{font-size:clamp(23px,4vw,32px)}h2{font-size:19px}h3{font-size:15px}small,.muted{color:var(--muted)}code,p,small{overflow-wrap:anywhere}a{color:var(--mint)}.badge{color:var(--mint);font-weight:bold;font-size:12px;text-transform:uppercase;letter-spacing:.15em}.grid{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(260px,1fr);gap:14px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}button,select,input{font:inherit;background:#101c28;color:var(--fg);min-height:38px;border:1px solid var(--line);border-radius:6px;padding:6px}button{cursor:pointer;font-weight:600}button[disabled]{opacity:.45;cursor:not-allowed}button[aria-pressed=true],button.primary{background:var(--mint);color:#153324}button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid var(--amber);outline-offset:2px}input[type=range]{min-height:30px;width:100%;accent-color:var(--mint)}input[type=color]{width:56px;padding:3px;cursor:pointer}input[type=checkbox]{accent-color:var(--mint);min-height:auto;width:18px;height:18px;vertical-align:middle}label{font-weight:600;font-size:13px}.field{display:flex;flex-direction:column;gap:4px;margin:10px 0}.stage-scroll{overflow:auto;height:min(665px,70vh);background:#0c151d;border:1px solid var(--line);border-radius:6px;overscroll-behavior:contain}.stage{position:relative;width:100%;min-width:1px;margin:auto;isolation:isolate;background:repeating-conic-gradient(#a9acaa 0% 25%,#d2d5ce 0% 50%) 50%/24px 24px}.stage.z150{width:150%}.stage.z200{width:200%}.stage.z300{width:300%}.stage canvas{width:100%;height:auto;display:block}.stage .overlay{position:absolute;inset:0;pointer-events:none}.stage #art{cursor:crosshair;touch-action:none}.stage #onion{opacity:.7}.stage #pins{opacity:.9}.notice{padding:10px;margin:10px 0;background:#0d1823;border-left:3px solid var(--mint)}.notice[data-error=true]{border-color:#ffacac;color:#ffcbcb}.context{width:100%;height:auto;border-radius:7px;display:block;border:1px solid var(--line)}.split{display:grid;grid-template-columns:1fr 1fr;gap:8px}.meta{font:12px ui-monospace,monospace;word-break:break-all}#pin-list{font-size:13px;margin:5px 0;padding-left:20px}.track{padding:12px;border:1px solid var(--line);border-radius:7px;display:block;margin:10px 0;background:var(--panel)}[hidden]{display:none!important}@media(max-width:760px){.grid{grid-template-columns:1fr}.stage-scroll{height:min(540px,65vh)}}
+.palette-card{margin:13px 0;padding:10px;border:1px solid var(--line);border-radius:7px}.palette-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(80px,1fr));gap:6px;margin:8px 0}.palette-grid button{font:600 12px ui-monospace,monospace;min-height:40px}.palette-grid button[aria-pressed=true]{outline:2px solid var(--amber);outline-offset:2px}.palette-actions{margin:9px 0}.palette-actions input{max-width:100%}.palette-card small{display:block}
 .rotation-controls{margin:0}.rotation-shell{display:contents}.rotation-shell[data-rotated=true]{display:block;position:relative;overflow:hidden;margin:auto;min-width:1px}.rotation-shell[data-rotated=true] .stage{position:absolute;left:50%;top:50%;margin:0;transform:translate(-50%,-50%) rotate(var(--view-angle))}.rotation-shell[data-rotated=true] .stage canvas{width:100%;height:auto}
 .stage[data-mirrored=true] canvas,.stage[data-mirrored=true] #stabilizer-guide{transform:scaleX(-1)}
 .stage.zNative{width:max-content}.stage.zNative canvas{width:auto}.stage #art[data-tool=pan]{cursor:grab}.stage #art[data-panning=true]{cursor:grabbing}.stage-scroll:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
 .stage #stabilizer-guide{position:absolute;inset:0;overflow:hidden;pointer-events:none}.stage #brush-center{position:absolute;width:12px;height:12px;border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1.5px #17222b;transform:translate(-50%,-50%)}
 """
 
+PALETTE_CORE = r"""
+const PALETTE_LIMIT=12,PALETTE_BYTES=2048;
+function paletteColor(value){
+ if(typeof value!=="string"||!/^#[0-9a-fA-F]{6}$/.test(value))throw Error("Palette colors must be six-digit RGB hex.");
+ return value.toLowerCase();
+}
+function paletteList(values){
+ if(!Array.isArray(values)||values.length>PALETTE_LIMIT)throw Error("Palette supports at most 12 colors.");
+ const result=[];
+ for(const raw of values){const color=paletteColor(raw);if(result.includes(color))throw Error("Palette has duplicate RGB colors.");result.push(color);}
+ return result;
+}
+function parsePalette(bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.length===0||bytes.length>PALETTE_BYTES)throw Error("Choose a palette JSON file no larger than 2 KiB.");
+ let data;
+ try{data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));}catch{throw Error("Invalid UTF-8 palette JSON.");}
+ if(!data||typeof data!=="object"||Array.isArray(data)||Object.keys(data).length!==2||
+    !Object.hasOwn(data,"format")||!Object.hasOwn(data,"colors")||data.format!=="animei-palette-v1")throw Error("Expected Animei palette v1 with format and colors only.");
+ return paletteList(data.colors);
+}
+function mergePalette(current,incoming){
+ const result=paletteList(current);
+ for(const color of paletteList(incoming))if(!result.includes(color))result.push(color);
+ if(result.length>PALETTE_LIMIT)throw Error("Import would exceed 12 colors. Remove swatches first; palette unchanged.");
+ return result;
+}
+function encodePalette(colors){return JSON.stringify({format:"animei-palette-v1",colors:paletteList(colors)},null,2)+"\n";}
+function paletteForeground(color){
+ const [r,g,b]=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+ return .2126*r+.7152*g+.0722*b>.179?"#000000":"#ffffff";
+}
+"""
+
 SCRIPT = r"""
 "use strict";
 (async()=>{
+""" + PALETTE_CORE + r"""
  const el=id=>document.getElementById(id), d=JSON.parse(el("painter-data").textContent);
  const [w,h]=d.entry.size, art=el("art"), onion=el("onion"), pins=el("pins");
  // Only the art canvas is ever exported. Reference and registration overlays are separate backing stores.
@@ -28,9 +63,28 @@ SCRIPT = r"""
  const limit=Math.max(1,Math.min(24,Math.floor(48*1024*1024/(12*w*h))));
  let mode="brush",stroke=null,ready=false,busy=false,changed=false,origin=null,selection=null,zoom="",mirrored=false,angle=0;
  let shiftPreview=null;
+ let palette=[],paletteRenderKey="";
  const MAX_LASSO_POINTS=512,MAX_LASSO_EDGE_CHECKS=4_000_000;
  function note(message,error=false){el("status").textContent=message;el("status").dataset.error=String(error);}
+ function paletteNote(message){el("palette-status").textContent=message;}
+ function paletteReady(){return ready&&!busy&&!stroke;}
+ function togglePalette(){
+   const enabled=paletteReady(), ink=el("color").value.toLowerCase();
+   const key=enabled+"|"+ink+"|"+palette.join(",");if(key===paletteRenderKey)return;paletteRenderKey=key;
+   for(let i=0;i<PALETTE_LIMIT;i++){
+     const b=el("palette-"+i),color=palette[i];b.hidden=!color;b.disabled=!enabled||!color;
+     b.textContent=color||"";b.style.backgroundColor=color||"";b.style.color=color?paletteForeground(color):"";
+     b.setAttribute("aria-pressed",String(!!color&&ink===color));
+     b.setAttribute("aria-label",color?"Use ink "+color:"Empty palette slot");
+   }
+   el("palette-capture").disabled=!enabled||palette.includes(ink)||palette.length===PALETTE_LIMIT;
+   el("palette-remove").disabled=!enabled||!palette.includes(ink);
+   el("palette-save").disabled=!enabled||!palette.length;
+   el("palette-load").disabled=!enabled;
+   el("palette-count").textContent=palette.length+" / "+PALETTE_LIMIT+" swatches";
+ }
  function toggle(){
+   togglePalette();
    el("undo").disabled=!ready||busy||!!stroke||undo.length===0;el("redo").disabled=!ready||busy||!!stroke||redo.length===0;
    for(const id of ["seed-current","seed-previous","seed-following","seed-blank","lock-alpha","tolerance","hardness"])el(id).disabled=!ready||busy||!!stroke;
    el("straight").disabled=!ready||busy||!!stroke||!(mode==="brush"||mode==="eraser");
@@ -798,6 +852,40 @@ SCRIPT = r"""
      note(draft?"Downloaded work-in-progress "+filename+". Reopen it later and finish registration; it is not a reviewed candidate.":"Downloaded "+filename+". Move it to a separate drawings folder, then run the guarded project cel plan. No project edit applied.");
    }catch(e){note(e.message,true);}finally{busy=false;toggle();}
  }
+ for(let i=0;i<PALETTE_LIMIT;i++)el("palette-"+i).addEventListener("click",()=>{
+   if(!paletteReady()||!palette[i])return;el("color").value=palette[i];togglePalette();paletteNote("Ink selected: "+palette[i]+".");
+ });
+ el("color").addEventListener("input",togglePalette);
+ el("color").addEventListener("change",togglePalette);
+ el("palette-capture").addEventListener("click",()=>{
+   if(!paletteReady())return;
+   try{
+     const color=paletteColor(el("color").value);if(palette.includes(color))return;
+     palette=mergePalette(palette,[color]);togglePalette();paletteNote("Captured "+color+".");
+   }catch(e){paletteNote(e.message);}
+ });
+ el("palette-remove").addEventListener("click",()=>{
+   if(!paletteReady())return;
+   const ink=el("color").value.toLowerCase();if(!palette.includes(ink))return;
+   palette=palette.filter(color=>color!==ink);togglePalette();paletteNote("Removed "+ink+" from palette; current ink unchanged.");
+ });
+ el("palette-save").addEventListener("click",()=>{
+   if(!paletteReady()||!palette.length)return;
+   const blob=new Blob([encodePalette(palette)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");
+   a.href=url;a.download="animei-palette.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   paletteNote("Downloaded Animei palette JSON. Import it in another registered cel.");
+ });
+ el("palette-load").addEventListener("change",async()=>{
+   const input=el("palette-load"),file=input.files?.[0];input.value="";
+   if(!paletteReady()||!file)return;
+   busy=true;toggle();
+   try{
+     if(!Number.isFinite(file.size)||file.size<=0||file.size>PALETTE_BYTES)throw Error("Choose a palette JSON file no larger than 2 KiB.");
+     const incoming=parsePalette(new Uint8Array(await file.arrayBuffer())),merged=mergePalette(palette,incoming);
+     const added=merged.length-palette.length;palette=merged;
+     paletteNote("Imported "+added+" new swatches. Existing colors and current ink unchanged.");
+   }catch(e){paletteNote(e.message);}finally{busy=false;toggle();}
+ });
  el("title").textContent=d.entry.layer+" · draw native cel";
  el("summary").textContent=d.shot+" · project ["+d.project_interval.join(", ")+") · source ["+d.source_interval.join(", ")+") · "+w+" × "+h+" local pixels";
  el("identity").textContent="Prepared handoff "+d.handoff_sha256+" · candidate "+d.entry.candidate;
@@ -904,6 +992,10 @@ BODY = """
 <p id="status" class="notice" role="status" aria-live="polite">Loading local native drawings…</p>
 <p class="muted">Temporary session, no automatic save. Exact seeded straight RGBA is retained where displayed pixels remain unchanged. Save a draft PNG to reopen and continue painting, or download a validated candidate before closing. Paint and erase only the active raster; guides and original source remain separate. Translucent opacity applies once per entire stroke: repeated pointer samples do not repeatedly darken the stroke interior.</p></section>
 <aside class="panel"><h2>Brush &amp; guides</h2>
+<div class="palette-card"><h3>Ink palette</h3><small id="palette-count">0 / 12 swatches</small><div class="palette-grid" role="group" aria-label="Saved ink swatches"><button id="palette-0" aria-pressed="false" hidden disabled></button><button id="palette-1" aria-pressed="false" hidden disabled></button><button id="palette-2" aria-pressed="false" hidden disabled></button><button id="palette-3" aria-pressed="false" hidden disabled></button><button id="palette-4" aria-pressed="false" hidden disabled></button><button id="palette-5" aria-pressed="false" hidden disabled></button><button id="palette-6" aria-pressed="false" hidden disabled></button><button id="palette-7" aria-pressed="false" hidden disabled></button><button id="palette-8" aria-pressed="false" hidden disabled></button><button id="palette-9" aria-pressed="false" hidden disabled></button><button id="palette-10" aria-pressed="false" hidden disabled></button><button id="palette-11" aria-pressed="false" hidden disabled></button></div>
+<div class="toolbar palette-actions"><button id="palette-capture" disabled>Capture current ink</button><button id="palette-remove" disabled>Remove current ink</button><button id="palette-save" disabled>Export palette JSON</button></div>
+<label class="field">Import palette JSON (merge) <input id="palette-load" type="file" accept=".json,application/json" disabled></label>
+<small id="palette-status" role="status" aria-live="polite">Capture favorite ink colors or import a saved palette. Palette changes never edit artwork.</small></div>
 <label class="field">Width <span id="size-label">8 px</span><input id="size" type="range" min="1" max="96" value="8"></label>
 <label class="field">Opacity <span id="opacity-label">100%</span><input id="opacity" type="range" min="1" max="100" value="100"></label>
 <label class="field">Tip hardness <span id="hardness-label">100%</span><input id="hardness" type="range" min="0" max="100" value="100"></label>

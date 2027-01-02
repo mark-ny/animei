@@ -34,6 +34,23 @@ publishing the fresh local output directory. No source file is modified.
 
 Each editor opens with the current registered drawing as its editable raster:
 
+- **Reuse an ink palette across drawings.** In Brush & guides, capture the
+  current six-digit RGB ink color, including a color chosen using Pick color.
+  Click any saved swatch to set the ink, or remove the currently selected ink
+  from the palette without changing the active color. Up to 12 unique RGB
+  colors are held in session order. Export palette JSON to your own files
+  and import it in another prepared drawing; import merges unique colors
+  without changing the current ink. Files must be UTF-8 Animei palette v1
+  (at most 2 KiB, up to 12 unique six-digit hex colors); malformed or
+  over-capacity imports are rejected atomically. This portable local file
+  avoids relying on browser-specific local storage for file URLs. No
+  automatic palette save, image extraction, alpha/color-profile rewriting,
+  network access or artwork history change occurs when managing swatches.
+  Palette controls are locked during pointer actions and guarded PNG
+  operations. Swatches affect the next deliberate brush or fill action only;
+  a selected swatch does not bypass silhouette, selection, registration,
+  blend or opacity rules.
+
 - **Navigate without painting.** Fit width is the default; the 150%, 200%
   and 300% zooms are multiples of that fitted display size. Choose
   **Native 1:1** for exactly one drawing pixel per CSS pixel (device pixels

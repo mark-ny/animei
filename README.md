@@ -4,7 +4,13 @@
 
 Animei is an independent, compact implementation of the core workflow found in professional digital animation tools. Instead of asking an agent to click a large desktop application, describe artwork and animation as JSON, render individual frames, inspect the motion, and export an MP4.
 
-**Version 0.66.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+**Version 0.67.0 — working alpha, not a full replacement for Krita or a studio animation pipeline.** Animei renders art and animation that an artist or an agent supplies. It supports 2D mesh deformation, joint control and a small offline registered-cel brush editor. It does not automatically invent production-quality character drawings or provide a complete frame-by-frame studio pipeline, generative AI, or its own speech recognizer.
+
+## Version 0.67: Threshold acting, portable artist palettes and guarded scene export
+
+- Threshold is an original six-second 1080×1920/24fps silent limited-animation study with an opening doorway, authored body-facing change, three grounded steps and a small final gesture. All 144 native decoded frames were reviewed; brief boot overlap and stylized stiffness remain. This is editable 2D animation, not generated studio-grade artwork. See `docs/THRESHOLD.md`.
+- The registered-cel painter adds a bounded 12-color local RGB palette with capture, use, removal and explicit portable JSON import/export. Both actual desktop and narrow Chromium workflows preserve registered source pixels, history and the guarded candidate-plan workflow; imported files are validated before changes. See `docs/ARTIST_PAINTER.md`.
+- Direct scene rendering now snapshots local source identity and refuses publication if an observed referenced file changes during validation/render. Previously verified output is preserved. Two paired native HD renders retained exact MP4, decoded RGB and PCM parity for unchanged sources. Metadata-based checks are not cryptographic filesystem locking, and no general speed claim is made. See `docs/SCENE_RENDER_IDENTITY.md`.
 
 ## Version 0.66: Firstlight frontal acting, selection reflection and bounded opaque blending
 

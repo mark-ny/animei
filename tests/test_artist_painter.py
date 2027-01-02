@@ -1995,6 +1995,178 @@ class ArtistPainterTests(unittest.TestCase):
         for frame in range(before.frames):
             self.assertEqual(before.frame(frame).tobytes()!=after.frame(frame).tobytes(),frame in [7,8])
 
+    def test_palette_actual_chromium_optional(self):
+        binary=os.environ.get("ANIMEI_CHROMIUM_TEST_BINARY")
+        if not binary or not Path(binary).is_file():
+            self.skipTest("set ANIMEI_CHROMIUM_TEST_BINARY to a local test Chromium executable")
+        try:
+            from playwright.sync_api import sync_playwright, expect
+        except ImportError as exc:
+            raise unittest.SkipTest("optional Python Playwright unavailable") from exc
+        self.prepare();self.build()
+        old={p.name:p.read_bytes() for p in self.source.iterdir()}
+        candidates=[];other_candidates=[]
+        proof_dir=os.environ.get("ANIMEI_PALETTE_PROOF_DIR")
+        if proof_dir:
+            proof_dir=Path(proof_dir);proof_dir.mkdir(parents=True,exist_ok=False)
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=binary,headless=True,args=["--no-sandbox","--disable-dev-shm-usage"])
+            try:
+                for width,height in ((850,1100),(390,844)):
+                    context=browser.new_context(accept_downloads=True,viewport={"width":width,"height":height})
+                    errors=[];external=[]
+                    def route_request(route):
+                        if route.request.url.startswith(("file:","data:","blob:")):route.continue_()
+                        else:external.append(route.request.url);route.abort()
+                    context.route("**/*",route_request)
+                    page=context.new_page();page.on("pageerror",lambda e:errors.append(str(e)))
+                    page.goto((self.target/"01.html").as_uri())
+                    expect(page.locator("#status")).to_have_text(re.compile(r"^Ready\."),timeout=20000)
+                    loc=lambda id:page.locator("#"+id)
+                    def raster():return loc("art").evaluate("(c)=>c.toDataURL()")
+                    def stable():
+                        return (raster(),loc("history").inner_text(),loc("selection-status").inner_text(),
+                                tuple(loc(x).is_enabled() for x in ("undo","redo","download")))
+                    def ink(color):loc("color").fill(color)
+                    def point(x,y):
+                        art=loc("art");art.scroll_into_view_if_needed()
+                        box=art.bounding_box()
+                        return box["x"]+box["width"]*x/24,box["y"]+box["height"]*y/24
+                    def payload(doc):return {"name":"palette.json","mimeType":"application/json","buffer":json.dumps(doc).encode("utf-8")}
+                    initial=stable()
+                    loc("pick").click();page.mouse.click(*point(12.5,10.5))
+                    self.assertEqual(loc("color").input_value(),"#a56644")
+                    loc("palette-capture").click()
+                    self.assertEqual(loc("palette-0").inner_text(),"#a56644")
+                    ink("#88ccee");loc("palette-capture").click();loc("palette-0").click()
+                    self.assertEqual(loc("color").input_value(),"#a56644")
+                    self.assertEqual(loc("palette-0").get_attribute("aria-pressed"),"true")
+                    self.assertEqual(loc("palette-1").get_attribute("aria-pressed"),"false")
+                    self.assertEqual(loc("palette-1").evaluate("e=>getComputedStyle(e).backgroundColor"),"rgb(136, 204, 238)")
+                    self.assertEqual(initial,stable(),"swatches are not artwork or history")
+                    # Real marquee preserves selection when palette changes.
+                    loc("marquee").click();a=point(6.5,18.5);b=point(18.5,23.5)
+                    page.mouse.move(*a);page.mouse.down();page.mouse.move(*b);page.mouse.up()
+                    selected=stable();self.assertIn("Protected outside",selected[2])
+                    loc("palette-1").click()
+                    # Import merges RGB values atomically; invalid or oversized files retain existing colors.
+                    accepted={"format":"animei-palette-v1","colors":["#A56644","#ff0000"]}
+                    loc("palette-load").set_input_files(payload(accepted))
+                    expect(loc("palette-status")).to_have_text(re.compile(r"Imported 1 new"))
+                    self.assertEqual(loc("palette-count").inner_text(),"3 / 12 swatches")
+                    self.assertEqual(loc("color").input_value(),"#88ccee")
+                    for bad,pattern in (
+                        ({"format":"wrong","colors":[]},r"Expected Animei palette"),
+                        ({"format":"animei-palette-v1","colors":["#abcdef","#ABCDEF"]},r"duplicate"),
+                        ({"format":"animei-palette-v1","colors":[f"#{i:06x}" for i in range(12)]},r"exceed"),
+                        ({"format":"animei-palette-v1","colors":["url(https://example.invalid)"]},r"six-digit"),
+                    ):
+                        loc("palette-load").set_input_files(payload(bad))
+                        expect(loc("palette-status")).to_have_text(re.compile(pattern))
+                        self.assertEqual(loc("palette-count").inner_text(),"3 / 12 swatches")
+                        self.assertEqual(selected,stable())
+                    loc("palette-load").set_input_files({"name":"oversized.json","mimeType":"application/json","buffer":b"x"*2049})
+                    expect(loc("palette-status")).to_have_text(re.compile(r"2 KiB"))
+                    self.assertEqual(selected,stable())
+                    with page.expect_download() as event:loc("palette-save").click()
+                    export=self.root/f"palette-{width}.json";event.value.save_as(export)
+                    self.assertEqual(event.value.suggested_filename,"animei-palette.json")
+                    self.assertEqual(json.loads(export.read_text()),{"format":"animei-palette-v1","colors":["#a56644","#88ccee","#ff0000"]})
+                    # Use actual exported bytes on a different prepared cel; importing never selects ink or paints.
+                    other=context.new_page();other.on("pageerror",lambda e:errors.append(str(e)))
+                    other.goto((self.target/"02.html").as_uri())
+                    expect(other.locator("#status")).to_have_text(re.compile(r"^Ready\."),timeout=20000)
+                    before_other=other.locator("#art").evaluate("(c)=>c.toDataURL()")
+                    other.locator("#palette-load").set_input_files(export)
+                    expect(other.locator("#palette-status")).to_have_text(re.compile(r"Imported 3 new"))
+                    self.assertEqual(other.locator("#color").input_value(),"#263847")
+                    other.locator("#palette-1").click()
+                    self.assertEqual(other.locator("#color").input_value(),"#88ccee")
+                    self.assertEqual(before_other,other.locator("#art").evaluate("(c)=>c.toDataURL()"))
+                    self.assertFalse(other.locator("#download").is_enabled())
+                    # Both registered tracks require distinct actual candidate
+                    # files for the guarded revision. Paint the imported ink
+                    # onto the second cel only after proving import inert.
+                    other.locator("#size").evaluate("(e)=>{e.value='3';e.dispatchEvent(new Event('input',{bubbles:true}))}")
+                    other_art=other.locator("#art");other_art.scroll_into_view_if_needed();box=other_art.bounding_box()
+                    other.mouse.move(box["x"]+box["width"]*8.5/24,box["y"]+box["height"]*20.5/24)
+                    other.mouse.down()
+                    other.mouse.move(box["x"]+box["width"]*14.5/24,box["y"]+box["height"]*20.5/24)
+                    other.mouse.up()
+                    self.assertEqual(other_art.evaluate("c=>Array.from(c.getContext('2d').getImageData(12,20,1,1).data)"),[136,204,238,255])
+                    with other.expect_download() as event:other.locator("#download").click()
+                    other_target=self.root/f"palette-other-candidate-{width}.png";event.value.save_as(other_target)
+                    with Image.open(other_target) as image:
+                        self.assertEqual(image.getpixel((12,20)),(136,204,238,255))
+                        self.assertEqual(image.getpixel((0,1)),(209,33,142,1))
+                        self.assertEqual(image.getpixel((22,3)),(88,123,14,0))
+                        other_candidates.append(image.tobytes())
+                    if proof_dir:
+                        other.screenshot(path=str(proof_dir/f"palette-imported-{width}.png"),full_page=True)
+                    other.close();page.bring_to_front()
+                    # Deliberate brush stroke uses selected swatch, remains bounded by marquee.
+                    loc("brush").click()
+                    loc("size").evaluate("(e)=>{e.value='3';e.dispatchEvent(new Event('input',{bubbles:true}))}")
+                    a=point(8.5,20.5);b=point(14.5,20.5)
+                    page.mouse.move(*a);page.mouse.down()
+                    self.assertFalse(loc("palette-1").is_enabled());self.assertFalse(loc("palette-load").is_enabled())
+                    page.mouse.move(*b);page.mouse.up()
+                    drawn=raster()
+                    self.assertNotEqual(initial[0],drawn)
+                    self.assertEqual(loc("art").evaluate("c=>Array.from(c.getContext('2d').getImageData(12,20,1,1).data)"),[136,204,238,255])
+                    loc("undo").click();self.assertEqual(initial[0],raster())
+                    before_remove=stable();loc("palette-remove").click()
+                    self.assertEqual(before_remove,stable(),"palette removal discarded artwork redo")
+                    self.assertEqual(loc("color").input_value(),"#88ccee")
+                    self.assertEqual(loc("palette-count").inner_text(),"2 / 12 swatches")
+                    loc("redo").click();self.assertEqual(drawn,raster())
+                    with page.expect_download() as event:loc("download").click()
+                    target=self.root/f"palette-candidate-{width}.png";event.value.save_as(target)
+                    with Image.open(target) as image:
+                        self.assertEqual(image.getpixel((12,20)),(136,204,238,255))
+                        self.assertEqual(image.getpixel((0,1)),(209,33,142,1))
+                        self.assertEqual(image.getpixel((22,3)),(88,123,14,0))
+                        candidates.append(image.tobytes())
+                    with page.expect_download() as event:loc("draft").click()
+                    draft=self.root/f"palette-draft-{width}.png";event.value.save_as(draft)
+                    loc("reopen").set_input_files(draft)
+                    expect(loc("status")).to_have_text(re.compile(r"^Reopened"),timeout=20000)
+                    self.assertEqual(drawn,raster())
+                    self.assertEqual(loc("palette-count").inner_text(),"2 / 12 swatches")
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+                    self.assertEqual(errors,[]);self.assertEqual(external,[])
+                    if proof_dir:
+                        page.screenshot(path=str(proof_dir/f"palette-reopened-{width}.png"),full_page=True)
+                        for path in (export,target,other_target,draft):shutil.copyfile(path,proof_dir/path.name)
+                        (proof_dir/f"palette-proof-{width}.json").write_text(json.dumps({
+                            "viewport":[width,height],"browser":browser.version,"palette_format":"animei-palette-v1",
+                            "candidate_sha256":hashlib.sha256(target.read_bytes()).hexdigest(),
+                            "candidate_rgba_sha256":hashlib.sha256(candidates[-1]).hexdigest(),
+                            "other_candidate_sha256":hashlib.sha256(other_target.read_bytes()).hexdigest(),
+                            "other_candidate_rgba_sha256":hashlib.sha256(other_candidates[-1]).hexdigest(),
+                            "palette_sha256":hashlib.sha256(export.read_bytes()).hexdigest(),
+                            "draft_reopened_exact_display":True,"external_requests":0,"page_errors":0},indent=2))
+                    context.close()
+            finally:browser.close()
+        self.assertEqual(candidates[0],candidates[1],"desktop/narrow native RGBA differs")
+        self.assertEqual(other_candidates[0],other_candidates[1],"desktop/narrow second cel native RGBA differs")
+        drawings=self.root/"palette-drawings";drawings.mkdir()
+        shutil.copyfile(self.root/"palette-candidate-850.png",drawings/"01.png")
+        shutil.copyfile(self.root/"palette-other-candidate-850.png",drawings/"02.png")
+        plan=project_cels.plan(self.project,self.request,self.handoff,drawings,self.root/"palette-review")
+        self.assertEqual(plan["changed_project_frames"],[7,8])
+        project_cels.apply(self.project,self.request,self.handoff,drawings,self.root/"palette-review",self.root/"palette-revision",plan["sha256"])
+        self.assertTrue(shot_replace.verify(self.root/"palette-revision")["valid"])
+        self.assertEqual(old,{p.name:p.read_bytes() for p in self.source.iterdir()})
+        before,after=Project(self.project),Project(self.root/"palette-revision/project.json")
+        changed=[frame for frame in range(before.frames) if before.frame(frame).tobytes()!=after.frame(frame).tobytes()]
+        self.assertEqual(changed,[7,8])
+        if proof_dir:
+            (proof_dir/"guarded-revision-proof.json").write_text(json.dumps({
+                "actual_changed_frames":changed,"guarded_plan_sha256":plan["sha256"],
+                "source_sha256":{name:hashlib.sha256(data).hexdigest() for name,data in old.items()},
+                "source_unchanged":True,"revision_valid":True},indent=2))
+
     def test_single_mode_and_reference_native_size(self):
         self.req["layers"]=self.req["layers"][:1];dump(self.request,self.req)
         self.prepare();r=self.build()

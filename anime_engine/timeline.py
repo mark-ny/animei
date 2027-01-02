@@ -22,7 +22,7 @@ import wave
 
 from PIL import Image
 
-from .core import MAX_FILE, MAX_FRAMES, MAX_TOTAL_PIXELS, Scene, fail, integer, read_json, local_file
+from .core import MAX_FILE, MAX_FRAMES, MAX_TOTAL_PIXELS, Scene, fail, integer
 from .audio_mixer import validate_clips, check_sources
 from .compositing import premultiplied_dissolve
 
@@ -192,6 +192,7 @@ class Project:
         ids = set()
         metadata = {}
         stamps = {}
+        aliases = {}
         pixels = {}
         cursor = 0
         total_pixels = 0
@@ -211,6 +212,7 @@ class Project:
                 if _stamp(scene_path) != before:
                     fail("scene changed during project validation")
                 stamps[scene_path] = dependencies
+                aliases[scene_path] = dict(scene._source_aliases)
                 total_pixels += scene.total_pixels
                 if total_pixels > MAX_PROJECT_SOURCE_PIXELS:
                     fail("project source pixel validation budget exceeded")
@@ -251,6 +253,7 @@ class Project:
         self._ends = tuple(shot.timeline_end for shot in shots)
         self._source_frames = metadata
         self._source_stamps = stamps
+        self._source_aliases = aliases
         self.frames = cursor
         self.duration = cursor / self.fps
         if "audio_clips" in data:
@@ -299,11 +302,23 @@ class Project:
             fail("project manifest changed during render; reopen project")
         for shot in self.shots:
             self._checked_path(shot)
-        for dependencies in self._source_stamps.values():
+        for scene_path, dependencies in self._source_stamps.items():
             for path, expected in dependencies.items():
                 if path.resolve(strict=True) != path or _stamp(path) != expected:
                     fail("project dependency changed during render; reopen project")
+            self._guard_scene_aliases(scene_path)
         self.audio_dependency_stamps()
+
+    def _guard_scene_aliases(self, scene_path):
+        # The set of resolved files alone is insufficient when an original
+        # alias changes to a *different already-captured* source file.
+        for alias, expected in self._source_aliases[scene_path].items():
+            try:
+                unchanged = alias.resolve(strict=True) == expected
+            except (OSError, RuntimeError):
+                unchanged = False
+            if not unchanged:
+                fail("project scene dependency path changed; reopen project")
 
     def _load_checked(self, path):
         try:
@@ -317,14 +332,10 @@ class Project:
         return scene
 
     def _dependency_stamps(self, scene):
-        # The Scene loader has already validated all these local files.
-        # Retain only file identity/timestamp metadata, never decoded images.
-        document = read_json(scene.path)
-        paths = set(scene.assets) | {scene.path}
-        for row in document["layers"]:
-            if "mouths" in row:
-                paths.add(local_file(scene.root, row["cues"]))
-        return {path: _stamp(path) for path in paths}
+        # Keep the identity captured before reading/decoding. Re-stamping
+        # loaded sources would otherwise adopt a newer file than its pixels.
+        scene._guard_render_sources()
+        return dict(scene._source_stamps)
 
     def shot_at(self, index):
         """Return the first (outgoing during a dissolve) shot and source frame."""
@@ -354,12 +365,14 @@ class Project:
         return path
 
     def _load_source(self, path):
+        self._guard_scene_aliases(path)
         for dependency, stamp in self._source_stamps[path].items():
             if _stamp(dependency) != stamp:
                 fail("shot asset changed after validation; reopen project")
         scene = self._load_checked(path)
         if (scene.frames != self._source_frames[path] or
-                self._dependency_stamps(scene) != self._source_stamps[path]):
+                self._dependency_stamps(scene) != self._source_stamps[path] or
+                scene._source_aliases != self._source_aliases[path]):
             fail("source dependencies changed after validation; reopen project")
         return scene
 
