@@ -87,7 +87,7 @@ def _open_contained(root, name):
 
 def _fdstamp(stream):
     s = os.fstat(stream.fileno())
-    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
 def _transfer(source, sink, expected_size):

@@ -63,7 +63,9 @@ def read_manifest(path):
 
 def _stamp(path):
     stat = path.stat()
-    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    # A write can restore mtime; ctime catches ordinary metadata/content
+    # changes even when the inode and byte count remain unchanged.
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 def _local_path(root, name, *, suffix, limit, label):
     # Manifests use portable /-separated relative paths, never URLs, drive
@@ -152,7 +154,10 @@ class Project:
         self._source_storage = {}
         self.path = Path(path).resolve()
         self.root = self.path.parent
+        self._manifest_stamp = _stamp(self.path)
         data = read_manifest(self.path)
+        if _stamp(self.path) != self._manifest_stamp:
+            fail("project manifest changed during validation; reopen project")
         if (not isinstance(data, dict) or
                 not {"version", "canvas", "shots"} <= set(data) <= {"version", "canvas", "shots", "audio", "audio_clips"}):
             fail("project requires version, canvas and shots, optionally audio or audio_clips")
@@ -282,6 +287,24 @@ class Project:
             return {self._audio_path: self._audio_stamp}
         return {}
 
+    def _guard_render_sources(self):
+        """Check observed source identity at ordinary project render boundaries.
+
+        No image loading, whole-file copies or extra retained buffers. Include
+        all validated sources, even when an active decoded scene was reused
+        or a preview did not visit a particular shot. This is conservative
+        local change detection, not a filesystem lock or content digest.
+        """
+        if self.path.resolve(strict=True) != self.path or _stamp(self.path) != self._manifest_stamp:
+            fail("project manifest changed during render; reopen project")
+        for shot in self.shots:
+            self._checked_path(shot)
+        for dependencies in self._source_stamps.values():
+            for path, expected in dependencies.items():
+                if path.resolve(strict=True) != path or _stamp(path) != expected:
+                    fail("project dependency changed during render; reopen project")
+        self.audio_dependency_stamps()
+
     def _load_checked(self, path):
         try:
             scene = Scene(path, _render_compact=True) if self._render_compact else Scene(path)
@@ -295,7 +318,7 @@ class Project:
 
     def _dependency_stamps(self, scene):
         # The Scene loader has already validated all these local files.
-        # Retain only file identity/mtime metadata, never decoded images.
+        # Retain only file identity/timestamp metadata, never decoded images.
         document = read_json(scene.path)
         paths = set(scene.assets) | {scene.path}
         for row in document["layers"]:

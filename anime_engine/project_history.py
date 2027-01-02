@@ -106,7 +106,7 @@ def _fingerprint(project):
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             stat = os.fstat(stream.fileno())
-            if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != expected:
+            if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != expected:
                 fail("scene dependency changed during checkpoint; retry")
             remaining = expected[2]
             while remaining:
@@ -118,7 +118,7 @@ def _fingerprint(project):
             if stream.read(1):
                 fail("scene dependency grew during checkpoint; retry")
             stat = os.fstat(stream.fileno())
-            if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns) != expected:
+            if (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) != expected:
                 fail("scene dependency changed during checkpoint; retry")
         if _stamp(path) != expected or path.resolve(strict=True) != path:
             fail("scene dependency changed during checkpoint; retry")

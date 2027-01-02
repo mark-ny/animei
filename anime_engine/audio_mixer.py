@@ -29,7 +29,7 @@ def sample_at(frame, fps):
 
 
 def _stamp_stat(stat):
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def _stamp(path):
